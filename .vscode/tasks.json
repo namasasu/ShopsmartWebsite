@@ -1,0 +1,23 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ShopSmart: Start development",
+      "type": "npm",
+      "script": "dev",
+      "path": "",
+      "options": {
+        "cwd": "${workspaceFolder}/ShopSmart-VSCode"
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "pattern": [{ "regexp": ".*" }],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".*",
+          "endsPattern": ".*Local:.*http://localhost:5183/.*"
+        }
+      }
+    }
+  ]
+}

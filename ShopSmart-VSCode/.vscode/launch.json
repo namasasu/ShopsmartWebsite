@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "chrome",
+      "request": "launch",
+      "name": "ShopSmart Storefront",
+      "url": "http://localhost:5183",
+      "webRoot": "${workspaceFolder}/apps/storefront",
+      "preLaunchTask": "ShopSmart: Start development"
+    },
+    {
+      "type": "chrome",
+      "request": "launch",
+      "name": "ShopSmart Admin",
+      "url": "http://localhost:5184",
+      "webRoot": "${workspaceFolder}/apps/admin",
+      "preLaunchTask": "ShopSmart: Start development"
+    }
+  ]
+}

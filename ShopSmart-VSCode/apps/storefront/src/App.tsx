@@ -1,0 +1,1325 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+
+type Category = "All" | "Pantry" | "Home" | "Tech" | "Fashion";
+type DeliveryMethod = "standard" | "collect";
+
+interface Product {
+  sku: string;
+  name: string;
+  category: Exclude<Category, "All">;
+  price: number;
+  wasPrice: number | null;
+  description: string;
+  image: string;
+  status: "Active" | "Hidden";
+  available_quantity: number;
+}
+
+interface EventEnvelope {
+  event_id: string;
+  event_type: string;
+  topic: "ecom.clickstream" | "ecom.orders";
+  event_time: string;
+  session_id: string;
+  channel: "web";
+  [key: string]: unknown;
+}
+
+interface CartLine {
+  sku: string;
+  quantity: number;
+}
+
+interface CustomerOrder {
+  order_id: string;
+  lines: Array<{ sku: string; quantity: number; unit_price: number }>;
+  customer_name: string;
+  phone_country_code: string;
+  phone_number: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  postal_code: string;
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  vat_included: number;
+  delivery_method: "standard" | "collect";
+  province: string;
+  consent_marketing: boolean;
+  consent_profiling: boolean;
+  status: "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
+  status_history: Array<{ status: string; changed_at: string }>;
+  created_at: string;
+}
+
+interface CustomerAccount {
+  customer_id: string;
+  name: string;
+  email: string;
+  phone: string;
+  consent_marketing: boolean;
+  consent_profiling: boolean;
+  order_count: number;
+  lifetime_value: number;
+  orders: CustomerOrder[];
+}
+
+interface CustomerTrace {
+  order_id: string;
+  source_events: Array<{
+    event_id: string;
+    event_type: string;
+    topic: string;
+    event_time: string;
+  }>;
+  trace: Array<{ stage: string; state: string; time: string; detail: string }>;
+}
+
+const categories: Category[] = ["All", "Pantry", "Home", "Tech", "Fashion"];
+const provinces = [
+  "Eastern Cape", "Free State", "Gauteng", "KwaZulu-Natal", "Limpopo",
+  "Mpumalanga", "Northern Cape", "North West", "Western Cape"
+];
+const countryCodes = [
+  { country: "South Africa", code: "+27" },
+  { country: "Botswana", code: "+267" },
+  { country: "Namibia", code: "+264" },
+  { country: "Lesotho", code: "+266" },
+  { country: "Eswatini", code: "+268" },
+  { country: "Zimbabwe", code: "+263" }
+];
+
+const money = (value: number) =>
+  new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(value);
+
+function createId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function southAfricanTime() {
+  return new Date(Date.now() + 2 * 60 * 60 * 1000)
+    .toISOString()
+    .replace("Z", "+02:00");
+}
+
+function App() {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [category, setCategory] = useState<Category>("All");
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [events, setEvents] = useState<EventEnvelope[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [step, setStep] = useState<"cart" | "checkout" | "confirmation">("cart");
+  const [quickView, setQuickView] = useState<Product | null>(null);
+  const [orderId, setOrderId] = useState("");
+  const [orderEmailStatus, setOrderEmailStatus] = useState<"sent" | "not_configured" | "failed">("not_configured");
+  const [paymentStatusMessage, setPaymentStatusMessage] = useState("");
+  const [onlinePayments, setOnlinePayments] = useState(false);
+  const [apiError, setApiError] = useState("");
+  const [catalogueNotice, setCatalogueNotice] = useState("");
+  const [inventoryNotice, setInventoryNotice] = useState("");
+  const [feedStatus, setFeedStatus] = useState("Ready");
+  const [formError, setFormError] = useState("");
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
+  const [form, setForm] = useState({
+    fullName: "",
+    email: "",
+    countryCode: "+27",
+    phone: "",
+    addressLine1: "",
+    addressLine2: "",
+    city: "",
+    postalCode: "",
+    province: "",
+    deliveryMethod: "standard" as DeliveryMethod,
+    marketing: false,
+    profiling: false
+  });
+  const sessionId = useRef(createId());
+  const pageViewSent = useRef(false);
+  const productsRef = useRef<Product[]>([]);
+
+  useEffect(() => {
+    const pageUrl = new URL(window.location.href);
+    const paymentReturn = pageUrl.searchParams.get("payment");
+    const returnedOrderId = pageUrl.searchParams.get("order_id");
+    const paymentToken = pageUrl.searchParams.get("payment_token");
+    if (paymentReturn && returnedOrderId) {
+      setOrderId(returnedOrderId);
+      setDrawerOpen(true);
+      setStep("confirmation");
+      setPaymentStatusMessage(paymentReturn === "cancelled"
+        ? "Payment was cancelled. Your order is still awaiting payment."
+        : "Payment submitted. ShopSmart is waiting for PayFast to confirm it securely.");
+      if (paymentReturn !== "cancelled" && paymentToken) {
+        let attempts = 0;
+        const timer = window.setInterval(() => {
+          attempts += 1;
+          void fetch(`/api/payments/orders/${encodeURIComponent(returnedOrderId)}?token=${encodeURIComponent(paymentToken)}`)
+            .then((response) => response.ok ? response.json() as Promise<{ payment_status: string }> : null)
+            .then((result) => {
+              if (result?.payment_status === "paid") {
+                setPaymentStatusMessage("Payment confirmed. Your order is now confirmed.");
+                window.clearInterval(timer);
+              } else if (result?.payment_status === "failed" || result?.payment_status === "expired") {
+                setPaymentStatusMessage("Payment was not completed. Please contact ShopSmart support for help.");
+                window.clearInterval(timer);
+              } else if (attempts >= 15) window.clearInterval(timer);
+            })
+            .catch(() => { if (attempts >= 15) window.clearInterval(timer); });
+        }, 2000);
+      }
+      pageUrl.searchParams.delete("payment");
+      pageUrl.searchParams.delete("order_id");
+      pageUrl.searchParams.delete("payment_token");
+      window.history.replaceState({}, "", pageUrl);
+    }
+    void fetch("/api/payments/config").then((response) => response.ok ? response.json() as Promise<{ enabled: boolean }> : null)
+      .then((configuration) => setOnlinePayments(configuration?.enabled ?? false)).catch(() => setOnlinePayments(false));
+    if (pageUrl.searchParams.get("customer_verified") !== "1") return;
+    setVerifiedCustomerEmail(pageUrl.searchParams.get("email") ?? "");
+    setAccountOpen(true);
+    pageUrl.searchParams.delete("customer_verified");
+    pageUrl.searchParams.delete("email");
+    window.history.replaceState({}, "", pageUrl.toString());
+  }, []);
+
+  const emit = (eventType: string, payload: Record<string, unknown>, topic: EventEnvelope["topic"]) => {
+    const event: EventEnvelope = {
+      event_id: createId(),
+      event_type: eventType,
+      topic,
+      event_time: southAfricanTime(),
+      session_id: sessionId.current,
+      channel: "web",
+      ...payload
+    };
+    setEvents((current) => [event, ...current].slice(0, 40));
+    void fetch("/api/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ events: [event] })
+    }).then((response) => {
+      if (!response.ok) throw new Error("Event ingestion failed");
+      setFeedStatus("Synced");
+    }).catch(() => setFeedStatus("Local only"));
+  };
+
+  useEffect(() => {
+    let active = true;
+    const refreshCatalogue = async () => {
+      try {
+        const response = await fetch("/api/products", { cache: "no-store" });
+        if (!response.ok) throw new Error("Unable to load catalogue");
+        const data = await response.json() as Product[];
+        if (!active) return;
+        const previous = productsRef.current;
+        const changed = previous.length > 0 && (previous.length !== data.length || data.some((product) => {
+          const oldProduct = previous.find((item) => item.sku === product.sku);
+          return !oldProduct || oldProduct.price !== product.price || oldProduct.wasPrice !== product.wasPrice
+            || oldProduct.name !== product.name || oldProduct.status !== product.status;
+        }));
+        productsRef.current = data;
+        setProducts(data);
+        if (changed) setCatalogueNotice("The catalogue was updated. Current prices are now shown.");
+        setApiError("");
+      } catch (error: unknown) {
+        if (active && productsRef.current.length === 0) {
+          setApiError(error instanceof Error ? error.message : "Catalogue unavailable");
+        }
+      }
+    };
+    void refreshCatalogue();
+    const timer = window.setInterval(() => void refreshCatalogue(), 5000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void refreshCatalogue(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pageViewSent.current) return;
+    pageViewSent.current = true;
+    emit("page_view", { page: "/" }, "ecom.clickstream");
+  }, []);
+
+  const visibleProducts = useMemo(
+    () => category === "All" ? products : products.filter((product) => product.category === category),
+    [category, products]
+  );
+
+  const productMap = useMemo(
+    () => new Map(products.map((product) => [product.sku, product])),
+    [products]
+  );
+
+  const totals = useMemo(() => {
+    const subtotal = cart.reduce((sum, line) => {
+      const product = productMap.get(line.sku);
+      return sum + (product?.price ?? 0) * line.quantity;
+    }, 0);
+    const deliveryFee = cart.length === 0 || subtotal >= 500 || form.deliveryMethod === "collect"
+      ? 0
+      : 59.99;
+    const total = subtotal + deliveryFee;
+    return {
+      subtotal,
+      deliveryFee,
+      total,
+      vat: Math.round((total * 15 / 115 + Number.EPSILON) * 100) / 100
+    };
+  }, [cart, form.deliveryMethod, productMap]);
+
+  const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+
+  const selectCategory = (nextCategory: Category) => {
+    setCategory(nextCategory);
+    emit("filter_applied", { category: nextCategory }, "ecom.clickstream");
+  };
+
+  const browseCategory = (nextCategory: Exclude<Category, "All">) => {
+    selectCategory(nextCategory);
+    document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const openQuickView = (product: Product) => {
+    setQuickView(product);
+    emit("product_view", { sku: product.sku, unit_price: product.price }, "ecom.clickstream");
+  };
+
+  const addToCart = (sku: string) => {
+    const product = productMap.get(sku);
+    if (!product) return;
+    const currentQuantity = cart.find((line) => line.sku === sku)?.quantity ?? 0;
+    if (currentQuantity >= product.available_quantity) {
+      setInventoryNotice(product.available_quantity === 0
+        ? `${product.name} is currently out of stock.`
+        : `Only ${product.available_quantity} ${product.name} available.`);
+      return;
+    }
+    setInventoryNotice("");
+    setCart((current) => {
+      const existing = current.find((line) => line.sku === sku);
+      return existing
+        ? current.map((line) => line.sku === sku ? { ...line, quantity: line.quantity + 1 } : line)
+        : [...current, { sku, quantity: 1 }];
+    });
+    emit("add_to_cart", { sku, quantity: 1, unit_price: product.price }, "ecom.clickstream");
+  };
+
+  const updateQuantity = (sku: string, delta: number) => {
+    const product = productMap.get(sku);
+    const line = cart.find((item) => item.sku === sku);
+    if (delta > 0 && product && line && line.quantity >= product.available_quantity) {
+      setInventoryNotice(`Only ${product.available_quantity} ${product.name} available.`);
+      return;
+    }
+    setCart((current) => current
+      .map((line) => line.sku === sku ? { ...line, quantity: line.quantity + delta } : line)
+      .filter((line) => line.quantity > 0));
+    if (delta < 0) {
+      const line = cart.find((item) => item.sku === sku);
+      if (line?.quantity === 1) {
+        emit("remove_from_cart", { sku }, "ecom.clickstream");
+      }
+    }
+  };
+
+  const startCheckout = () => {
+    if (cart.length === 0) return;
+    setStep("checkout");
+    setDrawerOpen(true);
+    emit("checkout_started", { cart_value: totals.total }, "ecom.clickstream");
+  };
+
+  const placeOrder = async () => {
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const deliveryAddressComplete = form.deliveryMethod === "collect"
+      || (form.addressLine1.trim() && form.city.trim() && form.postalCode.trim());
+    if (!form.fullName.trim() || !emailPattern.test(form.email) || !form.phone.trim()
+      || !form.province || !deliveryAddressComplete) {
+      setFormError("Please complete your contact details, province and delivery address.");
+      return;
+    }
+    setFormError("");
+    const lines = cart.map((line) => ({ sku: line.sku, quantity: line.quantity }));
+    let response: Response;
+    try {
+      response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lines,
+          delivery_method: form.deliveryMethod,
+          province: form.province,
+          full_name: form.fullName,
+          email: form.email,
+          country_code: form.countryCode,
+          phone: form.phone,
+          address_line1: form.addressLine1,
+          address_line2: form.addressLine2,
+          city: form.city,
+          postal_code: form.postalCode,
+          consent_marketing: form.marketing,
+          consent_profiling: form.profiling
+        })
+      });
+    } catch {
+      setFormError("The API is unavailable. Please try again.");
+      return;
+    }
+    if (!response.ok) {
+      const result = await response.json() as { error?: string };
+      setFormError(result.error ?? "The order could not be placed. Please try again.");
+      return;
+    }
+    const order = await response.json() as {
+      order_id: string;
+      checkout?: { action: string; fields: Record<string, string> };
+      email_notification?: { status: "sent" | "not_configured" | "failed" };
+    };
+    emit("order_placed", {
+      order_id: order.order_id,
+      lines: cart.map((line) => ({
+        sku: line.sku,
+        quantity: line.quantity,
+        unit_price: productMap.get(line.sku)?.price ?? 0
+      })),
+      subtotal: totals.subtotal,
+      delivery_fee: totals.deliveryFee,
+      total: totals.total,
+      vat_included: totals.vat,
+      currency: "ZAR",
+      delivery_method: form.deliveryMethod,
+      province: form.province,
+      consent_marketing: form.marketing,
+      consent_profiling: form.profiling
+    }, "ecom.orders");
+    setOrderId(order.order_id);
+    if (order.checkout) {
+      const paymentForm = document.createElement("form");
+      paymentForm.method = "POST";
+      paymentForm.action = order.checkout.action;
+      Object.entries(order.checkout.fields).forEach(([name, value]) => {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        paymentForm.append(input);
+      });
+      document.body.append(paymentForm);
+      paymentForm.submit();
+      return;
+    }
+    setOrderEmailStatus(order.email_notification?.status ?? "failed");
+    setCart([]);
+    setStep("confirmation");
+  };
+
+  const copyEvents = async () => {
+    await navigator.clipboard.writeText(events.map((event) => JSON.stringify(event)).join("\n"));
+    setFeedStatus("Copied");
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#top" aria-label="ShopSmart home">
+          <span className="brand-mark">S</span>
+          <span>ShopSmart</span>
+        </a>
+        <nav aria-label="Primary">
+          <a href="#shop">Shop</a>
+          <a href="#categories">Categories</a>
+          <a href="#stores">Stores</a>
+        </nav>
+        <button className="account-button" onClick={() => setAccountOpen(true)}>Account</button>
+        <button className="cart-button" onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
+          Cart <span>{cartCount}</span>
+        </button>
+      </header>
+
+      <div className="notice">Portfolio demo · synthetic data · no payments taken</div>
+
+      {accountOpen ? (
+        <CustomerAccountPage products={products} verifiedEmail={verifiedCustomerEmail} onClose={() => setAccountOpen(false)} />
+      ) : (
+      <main id="top">
+        <section className="hero">
+          <div>
+            <p className="eyebrow">A simpler way to shop</p>
+            <h1>Everyday essentials,<br />thoughtfully priced.</h1>
+            <p className="lede">ShopSmart brings pantry staples, home essentials, tech and fashion together in one clear, convenient online store—with VAT-inclusive prices, flexible delivery and a local store network.</p>
+            <div className="hero-actions">
+              <a className="primary" href="#shop">Shop the range</a>
+              <a className="text-link" href="#about">Why ShopSmart <span>→</span></a>
+            </div>
+          </div>
+          <div className="hero-deal">
+            <img src="/images/hero.jpg" alt="Fresh groceries arranged on a market table" />
+            <div className="hero-deal-content">
+              <span className="deal-label">Today&apos;s deal</span>
+              <h2>Biltong, 250g</h2>
+              <div className="price-line">
+                <strong>{money(89.99)}</strong>
+                <del>{money(109.99)}</del>
+              </div>
+              <button onClick={() => addToCart("SS-GR-002")}>Add to cart</button>
+            </div>
+          </div>
+        </section>
+
+        <section className="perks" aria-label="Shopping benefits">
+          <span>Free delivery over R500</span>
+          <span>Click &amp; collect in store</span>
+          <span>Prices include VAT</span>
+        </section>
+
+        <section className="category-section" id="categories">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Browse by aisle</p>
+              <h2>What are you looking for?</h2>
+            </div>
+            <p className="section-intro">Four useful ranges, one straightforward checkout.</p>
+          </div>
+          <div className="category-grid">
+            {([
+              { name: "Pantry", image: "/images/tea.jpg", text: "Daily staples and South African favourites" },
+              { name: "Home", image: "/images/potjie.jpg", text: "Practical pieces for everyday living" },
+              { name: "Tech", image: "/images/earbuds.jpg", text: "Useful devices for work, travel and home" },
+              { name: "Fashion", image: "/images/shoes.jpg", text: "Comfortable everyday style" }
+            ] as const).map((categoryCard) => (
+              <button className="category-card" key={categoryCard.name} onClick={() => browseCategory(categoryCard.name)}>
+                <img src={categoryCard.image} alt="" loading="lazy" />
+                <span className="category-card-overlay" />
+                <span className="category-card-copy">
+                  <strong>{categoryCard.name}</strong>
+                  <small>{categoryCard.text}</small>
+                  <em>Shop {categoryCard.name} →</em>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="shop-section" id="shop">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">The range</p>
+              <h2>Shop the shelves</h2>
+            </div>
+            <div className="filters" aria-label="Product categories">
+              {categories.map((item) => (
+                <button
+                  className={category === item ? "active" : ""}
+                  key={item}
+                  onClick={() => selectCategory(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {apiError && <p role="alert" className="error">{apiError}</p>}
+          {catalogueNotice && <p role="status" className="catalogue-live-notice">{catalogueNotice}<button type="button" onClick={() => setCatalogueNotice("")}>Dismiss</button></p>}
+          {inventoryNotice && <p role="status" className="error">{inventoryNotice}</p>}
+          <div className="product-grid">
+            {visibleProducts.map((product) => (
+              <article className="product-card" key={product.sku}>
+                <button className="tile" onClick={() => openQuickView(product)} aria-label={`View ${product.name}`}>
+                  <img src={product.image} alt={product.name} loading="lazy" />
+                  <span className="photo-label">{product.category}</span>
+                </button>
+                <div className="product-info">
+                  <button className="name-button" onClick={() => openQuickView(product)}>{product.name}</button>
+                  <div className="price-ticket">
+                    <strong>{money(product.price)}</strong>
+                    {product.wasPrice && <del>{money(product.wasPrice)}</del>}
+                  </div>
+                  <button className="add-button" onClick={() => addToCart(product.sku)} disabled={product.available_quantity <= (cart.find((line) => line.sku === product.sku)?.quantity ?? 0)}>{product.available_quantity <= (cart.find((line) => line.sku === product.sku)?.quantity ?? 0) ? "Stock limit reached" : "Add to cart"}</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="about-section" id="about">
+          <div>
+            <p className="eyebrow">The ShopSmart promise</p>
+            <h2>Good shopping should feel uncomplicated.</h2>
+          </div>
+          <div className="about-copy">
+            <p className="lede">We combine clear pricing, a carefully selected range and flexible fulfilment so you can move from discovery to checkout without second-guessing the details.</p>
+            <div className="promise-grid">
+              <article><span>01</span><h3>Clear by design</h3><p>VAT-inclusive prices and no hidden delivery surprises.</p></article>
+              <article><span>02</span><h3>Useful ranges</h3><p>Everyday products selected for value and practicality.</p></article>
+              <article><span>03</span><h3>Flexible fulfilment</h3><p>Choose standard delivery or collect from a participating store.</p></article>
+            </div>
+          </div>
+        </section>
+
+        <section className="stores" id="stores">
+          <div>
+            <p className="eyebrow">150+ stores nationwide</p>
+            <h2>Collect closer to home.</h2>
+          </div>
+          <p>Choose click &amp; collect at checkout and collect from a participating ShopSmart store.</p>
+        </section>
+      </main>
+      )}
+
+      <footer>
+        <div className="footer-brand">
+          <span className="brand-mark">S</span>
+          <div><strong>ShopSmart</strong><small>Everyday essentials, thoughtfully priced.</small></div>
+        </div>
+        <div className="footer-links">
+          <a href="#shop">Shop</a>
+          <a href="#categories">Categories</a>
+          <a href="#stores">Stores</a>
+          <button onClick={() => setAccountOpen(true)}>My account</button>
+        </div>
+        <div className="footer-meta">
+          <span>Portfolio demo · synthetic data</span>
+        </div>
+      </footer>
+
+      <SupportChatWidget defaultName={form.fullName} defaultEmail={form.email} />
+
+      {quickView && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setQuickView(null)}>
+          <section className="quick-view" role="dialog" aria-modal="true" aria-labelledby="quick-view-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="close" onClick={() => setQuickView(null)} aria-label="Close quick view">×</button>
+            <img className="quick-view-photo" src={quickView.image} alt={quickView.name} />
+            <p className="eyebrow">{quickView.category}</p>
+            <h2 id="quick-view-title">{quickView.name}</h2>
+            <p>{quickView.description}</p>
+            <strong className="modal-price">{money(quickView.price)}</strong>
+            <button className="primary" disabled={quickView.available_quantity <= (cart.find((line) => line.sku === quickView.sku)?.quantity ?? 0)} onClick={() => { addToCart(quickView.sku); setQuickView(null); }}>{quickView.available_quantity <= (cart.find((line) => line.sku === quickView.sku)?.quantity ?? 0) ? "Out of stock" : "Add to cart"}</button>
+          </section>
+        </div>
+      )}
+
+      {drawerOpen && (
+        <div className="drawer-backdrop" onMouseDown={() => setDrawerOpen(false)}>
+          <aside className="drawer" onMouseDown={(event) => event.stopPropagation()} aria-label="Cart drawer">
+            <button className="close" onClick={() => setDrawerOpen(false)} aria-label="Close cart">×</button>
+            {step === "cart" && (
+              <>
+                <p className="eyebrow">Your basket</p>
+                <h2>Your cart</h2>
+                {cart.length === 0 ? <p className="empty">Your cart is empty.</p> : (
+                  <div className="cart-lines">
+                    {cart.map((line) => {
+                      const product = productMap.get(line.sku);
+                      if (!product) return null;
+                      return (
+                        <div className="cart-line" key={line.sku}>
+                          <div><strong>{product.name}</strong><small>{money(product.price)} each</small></div>
+                          <div className="quantity">
+                            <button onClick={() => updateQuantity(line.sku, -1)} aria-label={`Decrease ${product.name}`}>−</button>
+                            <span>{line.quantity}</span>
+                            <button onClick={() => updateQuantity(line.sku, 1)} aria-label={`Increase ${product.name}`}>+</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <Totals totals={totals} />
+                <button className="primary full" disabled={cart.length === 0} onClick={startCheckout}>Checkout</button>
+              </>
+            )}
+
+            {step === "checkout" && (
+              <>
+                <p className="eyebrow">Secure demo checkout</p>
+                <h2>Checkout</h2>
+                <form onSubmit={(event) => { event.preventDefault(); void placeOrder(); }}>
+                  <label>Full name<input value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} /></label>
+                  <label>Email address<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
+                  <label>Phone number<div className="phone-field"><select aria-label="Country code" value={form.countryCode} onChange={(event) => setForm({ ...form, countryCode: event.target.value })}>{countryCodes.map((item) => <option key={item.code} value={item.code}>{item.country} ({item.code})</option>)}</select><input aria-label="Phone number" type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} required /></div></label>
+                  <label>Province<select value={form.province} onChange={(event) => setForm({ ...form, province: event.target.value })}><option value="">Choose province</option>{provinces.map((province) => <option key={province}>{province}</option>)}</select></label>
+                  <label>Delivery<select value={form.deliveryMethod} onChange={(event) => setForm({ ...form, deliveryMethod: event.target.value as DeliveryMethod })}><option value="standard">Standard delivery</option><option value="collect">Click &amp; collect</option></select></label>
+                  {form.deliveryMethod === "standard" && (
+                    <div className="delivery-address">
+                      <p className="eyebrow">Delivery address</p>
+                      <label>Street address<input value={form.addressLine1} onChange={(event) => setForm({ ...form, addressLine1: event.target.value })} required /></label>
+                      <label>Apartment / unit (optional)<input value={form.addressLine2} onChange={(event) => setForm({ ...form, addressLine2: event.target.value })} /></label>
+                      <label>City<input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} required /></label>
+                      <label>Postal code<input value={form.postalCode} onChange={(event) => setForm({ ...form, postalCode: event.target.value })} required /></label>
+                    </div>
+                  )}
+                  <label className="checkbox"><input type="checkbox" checked={form.marketing} onChange={(event) => setForm({ ...form, marketing: event.target.checked })} />Email me offers</label>
+                  <label className="checkbox"><input type="checkbox" checked={form.profiling} onChange={(event) => setForm({ ...form, profiling: event.target.checked })} />Personalise from my history</label>
+                  {formError && <p role="alert" className="error">{formError}</p>}
+                  <Totals totals={totals} />
+                  <div className="form-actions">
+                    <button type="button" onClick={() => setStep("cart")}>Back</button>
+                    <button className="primary" type="submit">{onlinePayments ? "Continue to PayFast" : "Place demo order"}</button>
+                  </div>
+                </form>
+              </>
+            )}
+
+            {step === "confirmation" && (
+              <div className="confirmation">
+                <div className="check">✓</div>
+                <p className="eyebrow">{paymentStatusMessage ? "Payment update" : "Order confirmed"}</p>
+                <h2>{paymentStatusMessage ? "Your payment is being checked." : "Thank you for your order."}</h2>
+                <p>Order reference</p>
+                <strong>{orderId}</strong>
+                <p role="status">{paymentStatusMessage || (orderEmailStatus === "sent" ? `Confirmation emailed to ${form.email}.` : "Your order is confirmed, but we could not send the confirmation email. Please contact ShopSmart support if you need a copy.")}</p>
+                <p>Demo only — no payment was taken.</p>
+                <button className="primary full" onClick={() => { setDrawerOpen(false); setStep("cart"); }}>Keep shopping</button>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      <section className="feed" aria-label="Pipeline event feed">
+        <div className="feed-heading">
+          <div><p className="eyebrow">Live event contract</p><h2>Pipeline feed</h2></div>
+          <span className="feed-status">{feedStatus}</span>
+          <button onClick={() => void copyEvents()} disabled={events.length === 0}>Copy JSON lines</button>
+        </div>
+        <div className="event-list" aria-live="polite">
+          {events.length === 0 ? <p>No events yet.</p> : events.map((event) => (
+            <code key={event.event_id}><span>{event.event_type}</span>{JSON.stringify(event)}</code>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CustomerAccountPage({
+  products,
+  verifiedEmail,
+  onClose
+}: {
+  products: Product[];
+  verifiedEmail: string;
+  onClose: () => void;
+}) {
+  const [email, setEmail] = useState(verifiedEmail);
+  const [password, setPassword] = useState("");
+  const [verificationNotice, setVerificationNotice] = useState(verifiedEmail ? "Your email is verified. Sign in to continue." : "");
+  const [verificationLink, setVerificationLink] = useState("");
+  const [canResendVerification, setCanResendVerification] = useState(false);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [registration, setRegistration] = useState({
+    fullName: "",
+    email: "",
+    phone: "",
+    password: "",
+    marketing: false,
+    profiling: false
+  });
+  const [token, setToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
+  const [account, setAccount] = useState<CustomerAccount | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
+  const [trace, setTrace] = useState<CustomerTrace | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editingOrderId, setEditingOrderId] = useState("");
+  const [orderEdit, setOrderEdit] = useState<CustomerOrder | null>(null);
+  const [newOrderSku, setNewOrderSku] = useState("");
+
+  useEffect(() => {
+    if (verifiedEmail) {
+      setEmail(verifiedEmail);
+      setVerificationNotice("Your email is verified. Sign in to continue.");
+      setVerificationLink("");
+      setCanResendVerification(false);
+    }
+  }, [verifiedEmail]);
+
+  useEffect(() => {
+    if (!account) return;
+    setProfileName(account.name);
+    setProfilePhone(account.phone);
+  }, [account]);
+
+  const loadAccount = async (sessionToken: string) => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/customer/account", {
+        headers: { Authorization: `Bearer ${sessionToken}` }
+      });
+      if (!response.ok) throw new Error("Your customer session has expired");
+      setAccount(await response.json() as CustomerAccount);
+    } catch (caught: unknown) {
+      setAccount(null);
+      setToken("");
+      sessionStorage.removeItem("shopsmart_customer_token");
+      setError(caught instanceof Error ? caught.message : "Account unavailable");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token) void loadAccount(token);
+  }, []);
+
+  const login = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/customer/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+      if (!response.ok) {
+        const result = await response.json() as { error?: string };
+        if (result.error?.includes("Verify your email")) setCanResendVerification(true);
+        throw new Error(result.error ?? "Sign-in failed");
+      }
+      const result = await response.json() as { token: string };
+      sessionStorage.setItem("shopsmart_customer_token", result.token);
+      setToken(result.token);
+      await loadAccount(result.token);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Sign-in failed");
+      setLoading(false);
+    }
+  };
+
+  const register = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/customer/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: registration.fullName,
+          email: registration.email,
+          phone: registration.phone,
+          password: registration.password,
+          consent_marketing: registration.marketing,
+          consent_profiling: registration.profiling
+        })
+      });
+      if (!response.ok) {
+        const result = await response.json() as { error?: string };
+        if (result.error?.includes("Verify your email")) setCanResendVerification(true);
+        throw new Error(result.error ?? "Account registration failed");
+      }
+      const result = await response.json() as { email: string; verification_email: "sent" | "not_configured" | "failed" | "preview"; verification_link?: string };
+      setEmail(result.email);
+      setPassword("");
+      setMode("login");
+      setCanResendVerification(true);
+      setVerificationLink(result.verification_link ?? "");
+      setVerificationNotice(result.verification_email === "sent"
+        ? `Account created. Check ${result.email} for a verification link before signing in.`
+        : result.verification_email === "preview"
+          ? "Email is not configured. Use this local development link to verify your account; it expires in 30 minutes."
+          : "Your account was created, but the verification email could not be sent. Configure email delivery before signing in.");
+      setRegistration({ fullName: "", email: "", phone: "", password: "", marketing: false, profiling: false });
+      setLoading(false);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Account registration failed");
+      setLoading(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/customer/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      });
+      const result = await response.json() as { message?: string; verification_link?: string };
+      if (!response.ok) throw new Error(result.message ?? "Verification email could not be requested");
+      setVerificationLink(result.verification_link ?? "");
+      setVerificationNotice(result.verification_link
+        ? "Email is not configured. Use this local development link to verify your account; it expires in 30 minutes."
+        : result.message ?? "If the account needs verification, a new link has been sent.");
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Verification email could not be requested");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadTrace = async (order: CustomerOrder) => {
+    setSelectedOrder(order);
+    setTrace(null);
+    setError("");
+    try {
+      const response = await fetch(`/api/customer/orders/${order.order_id}/trace`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) throw new Error("Order trace could not be loaded");
+      setTrace(await response.json() as CustomerTrace);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Order trace unavailable");
+    }
+  };
+
+  const saveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/customer/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          full_name: profileName,
+          phone: profilePhone,
+          consent_marketing: account?.consent_marketing,
+          consent_profiling: account?.consent_profiling
+        })
+      });
+      const result = await response.json() as CustomerAccount & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Profile could not be updated");
+      setAccount((current) => current ? { ...current, ...result } : current);
+      setEditingProfile(false);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Profile could not be updated");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const saveOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!orderEdit) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/customer/orders/${orderEdit.order_id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(orderEdit)
+      });
+      const result = await response.json() as { order: CustomerOrder; email_notification: { status: string }; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Order could not be updated");
+      setAccount((current) => current ? {
+        ...current,
+        phone: `${result.order.phone_country_code} ${result.order.phone_number}`,
+        orders: current.orders.map((order) => order.order_id === result.order.order_id ? result.order : order)
+      } : current);
+      setSelectedOrder(result.order);
+      setOrderEdit(null);
+      setEditingOrderId("");
+      if (result.email_notification.status !== "sent") setError("Your order was updated, but we could not send an email confirmation.");
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Order could not be updated");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelOrder = async (order: CustomerOrder) => {
+    if (!window.confirm(`Cancel order ${order.order_id}? Reserved items will be released.`)) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/customer/orders/${order.order_id}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json() as { order: CustomerOrder; email_notification: { status: string }; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Order could not be cancelled");
+      setAccount((current) => current ? { ...current, orders: current.orders.map((item) => item.order_id === result.order.order_id ? result.order : item) } : current);
+      setSelectedOrder((current) => current?.order_id === order.order_id ? result.order : current);
+      setTrace(null);
+      if (result.email_notification.status !== "sent") setError("Your order was cancelled, but we could not send the confirmation email.");
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Order could not be cancelled");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const logout = () => {
+    sessionStorage.removeItem("shopsmart_customer_token");
+    setToken("");
+    setAccount(null);
+    setSelectedOrder(null);
+    setTrace(null);
+  };
+
+  const productName = (sku: string) =>
+    products.find((product) => product.sku === sku)?.name ?? sku;
+
+  return (
+    <main className="account-page" id="top">
+      <div className="account-top">
+        <button className="back-button" onClick={onClose}>← Back to shop</button>
+        {account && <button className="logout-button" onClick={logout}>Sign out</button>}
+      </div>
+
+      {!account ? (
+        <section className="login-layout">
+          <div className="login-copy">
+            <p className="eyebrow">Customer account</p>
+            <h1>Manage every order,<br />from one place.</h1>
+            <p>Sign in to view order history, check fulfilment status and trace each order through the ShopSmart event pipeline.</p>
+            <div className="login-benefits">
+              <span>Order history</span>
+              <span>Fulfilment status</span>
+              <span>Source-event trace</span>
+            </div>
+          </div>
+          <div className="login-card">
+            <div className="account-mode-switch" aria-label="Customer account options">
+              <button className={mode === "login" ? "active" : ""} type="button" onClick={() => { setMode("login"); setError(""); }}>Sign in</button>
+              <button className={mode === "register" ? "active" : ""} type="button" onClick={() => { setMode("register"); setError(""); setVerificationNotice(""); setVerificationLink(""); }}>Create account</button>
+            </div>
+            {mode === "login" ? (
+              <form onSubmit={(event) => void login(event)}>
+                <p className="eyebrow">Welcome back</p>
+                <h2>Customer sign in</h2>
+                <p>Sign in with the email address and password for your ShopSmart account.</p>
+                <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+                <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+                {verificationNotice && <p role="status" className="verification-notice">{verificationNotice}{verificationLink && <> <a href={verificationLink}>Verify account</a></>}</p>}
+                {canResendVerification && <button type="button" className="account-text-button" onClick={() => void resendVerification()} disabled={loading}>Resend verification email</button>}
+                {error && <p role="alert" className="error">{error}</p>}
+                <button className="primary full" type="submit" disabled={loading}>{loading ? "Signing in…" : "Sign in to my account"}</button>
+              </form>
+            ) : (
+              <form onSubmit={(event) => void register(event)}>
+                <p className="eyebrow">New to ShopSmart</p>
+                <h2>Create your account</h2>
+                <p>Create a password to manage orders. Use the same email you entered at checkout to link previous purchases.</p>
+                <label>Full name<input value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} required /></label>
+                <label>Email address<input type="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} required /></label>
+                <label>Phone number<input type="tel" value={registration.phone} onChange={(event) => setRegistration({ ...registration, phone: event.target.value })} required /></label>
+                <label>Password<input type="password" value={registration.password} onChange={(event) => setRegistration({ ...registration, password: event.target.value })} minLength={12} autoComplete="new-password" required /><small>Use at least 12 characters.</small></label>
+                <div className="registration-consents">
+                  <label><input type="checkbox" checked={registration.marketing} onChange={(event) => setRegistration({ ...registration, marketing: event.target.checked })} /><span>Send me ShopSmart offers and promotions</span></label>
+                  <label><input type="checkbox" checked={registration.profiling} onChange={(event) => setRegistration({ ...registration, profiling: event.target.checked })} /><span>Use my activity to personalise recommendations</span></label>
+                </div>
+                {error && <p role="alert" className="error">{error}</p>}
+                <button className="primary full" type="submit" disabled={loading}>{loading ? "Creating account…" : "Create my account"}</button>
+              </form>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="account-dashboard">
+          {error && <p role="alert" className="error account-error">{error}</p>}
+          <div className="account-hero">
+            <div>
+              <p className="eyebrow">Customer account</p>
+              <h1>Welcome back, {account.name.split(" ")[0]}.</h1>
+              <p>{account.email}</p>
+            </div>
+            <div className="account-stats">
+              <div><span>Orders</span><strong>{account.order_count}</strong></div>
+              <div><span>Lifetime value</span><strong>{money(account.lifetime_value)}</strong></div>
+            </div>
+          </div>
+
+          <div className="account-grid">
+            <article className="account-orders">
+              <div className="account-section-heading"><div><p className="eyebrow">Your purchases</p><h2>Order history</h2></div><span>{account.orders.length} orders</span></div>
+              {account.orders.map((order) => (
+                <div className="account-order-row" key={order.order_id}>
+                  <button className={selectedOrder?.order_id === order.order_id ? "order-summary selected" : "order-summary"} onClick={() => void loadTrace(order)}>
+                    <div><strong>{order.order_id}</strong><small>{new Date(order.created_at).toLocaleDateString("en-ZA")}</small></div>
+                    <div><span className={`order-status status-${order.status.toLowerCase().replaceAll(" ", "-")}`}>{order.status}</span><strong>{money(order.total)}</strong></div>
+                    <span className="trace-link">View order →</span>
+                  </button>
+                  {(order.status === "Confirmed" || order.status === "Awaiting payment") && <div className="account-order-actions">
+                    {order.status === "Confirmed" && <button type="button" onClick={() => { setSelectedOrder(order); setOrderEdit(order); setEditingOrderId(order.order_id); setTrace(null); }}>Update order</button>}
+                    <button type="button" className="cancel-order-button" onClick={() => void cancelOrder(order)} disabled={loading}>Cancel order</button>
+                  </div>}
+                </div>
+              ))}
+              {account.orders.length === 0 && <p className="empty">No orders yet. Your next order will appear here.</p>}
+            </article>
+
+            <aside className="account-sidebar">
+              <article>
+                <p className="eyebrow">Contact details</p>
+                {editingProfile ? <form className="account-edit-form" onSubmit={(event) => void saveProfile(event)}>
+                  <label>Full name<input value={profileName} onChange={(event) => setProfileName(event.target.value)} required maxLength={100} /></label>
+                  <label>Phone number<input value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} required maxLength={40} /></label>
+                  <p>Email: {account.email}</p>
+                  <div className="account-edit-actions"><button type="submit" disabled={loading}>Save profile</button><button type="button" onClick={() => setEditingProfile(false)}>Cancel</button></div>
+                </form> : <>
+                  <h2>{account.name}</h2><p>{account.email}</p><p>{account.phone}</p>
+                  <button type="button" className="account-text-button" onClick={() => setEditingProfile(true)}>Edit account details</button>
+                </>}
+              </article>
+              <article>
+                <p className="eyebrow">Consent choices</p>
+                <span className={account.consent_marketing ? "consent granted" : "consent"}>Marketing · {account.consent_marketing ? "Granted" : "Not granted"}</span>
+                <span className={account.consent_profiling ? "consent granted" : "consent"}>Profiling · {account.consent_profiling ? "Granted" : "Not granted"}</span>
+              </article>
+            </aside>
+          </div>
+
+          {selectedOrder && (
+            <section className="order-trace">
+              <div className="account-section-heading"><div><p className="eyebrow">Order detail</p><h2>{selectedOrder.order_id}</h2></div><span>{selectedOrder.status}</span></div>
+              <div className="order-detail-grid">
+                <article>
+                  <h3>Items</h3>
+                  {selectedOrder.lines.map((line) => (
+                    <div className="order-item" key={line.sku}><span>{line.quantity} × {productName(line.sku)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>
+                  ))}
+                  <dl><div><dt>Subtotal</dt><dd>{money(selectedOrder.subtotal)}</dd></div><div><dt>Delivery</dt><dd>{selectedOrder.delivery_fee === 0 ? "Free" : money(selectedOrder.delivery_fee)}</dd></div><div><dt>Total</dt><dd>{money(selectedOrder.total)}</dd></div></dl>
+                </article>
+                <article>
+                  <h3>Delivery and consent</h3>
+                  <p><strong>Province:</strong> {selectedOrder.province}</p>
+                  <p><strong>Method:</strong> {selectedOrder.delivery_method === "collect" ? "Click & collect" : "Standard delivery"}</p>
+                  {selectedOrder.delivery_method === "standard" && <p><strong>Delivery address:</strong> {selectedOrder.address_line1}{selectedOrder.address_line2 ? `, ${selectedOrder.address_line2}` : ""}, {selectedOrder.city}, {selectedOrder.province} {selectedOrder.postal_code}</p>}
+                  <p><strong>Marketing:</strong> {selectedOrder.consent_marketing ? "Granted" : "Not granted"}</p>
+                  <p><strong>Profiling:</strong> {selectedOrder.consent_profiling ? "Granted" : "Not granted"}</p>
+                </article>
+              </div>
+
+              {editingOrderId === selectedOrder.order_id && orderEdit && <form className="order-edit-form" onSubmit={(event) => void saveOrder(event)}>
+                <div><p className="eyebrow">Edit order</p><h3>Update this order</h3><p>Change items, quantities, contact details or delivery address while the order is still confirmed. Current prices and stock availability apply.</p></div>
+                <div className="edit-order-items">
+                  <h4>Items and quantities</h4>
+                  {orderEdit.lines.map((line) => <div className="edit-order-line" key={line.sku}>
+                    <span>{productName(line.sku)}<small>{money(line.unit_price)} each</small></span>
+                    <label>Qty<input type="number" min="1" max="99" value={line.quantity} onChange={(event) => setOrderEdit({ ...orderEdit, lines: orderEdit.lines.map((item) => item.sku === line.sku ? { ...item, quantity: Number(event.target.value) } : item) })} required /></label>
+                    <button type="button" onClick={() => setOrderEdit({ ...orderEdit, lines: orderEdit.lines.filter((item) => item.sku !== line.sku) })} disabled={orderEdit.lines.length <= 1}>Remove</button>
+                  </div>)}
+                  <div className="add-order-line"><select value={newOrderSku} onChange={(event) => setNewOrderSku(event.target.value)} aria-label="Product to add"><option value="">Choose a product to add</option>{products.filter((product) => product.status === "Active" && !orderEdit.lines.some((line) => line.sku === product.sku)).map((product) => <option key={product.sku} value={product.sku}>{product.name} · {money(product.price)}</option>)}</select><button type="button" disabled={!newOrderSku} onClick={() => {
+                    const product = products.find((item) => item.sku === newOrderSku);
+                    if (!product) return;
+                    setOrderEdit({ ...orderEdit, lines: [...orderEdit.lines, { sku: product.sku, quantity: 1, unit_price: product.price }] });
+                    setNewOrderSku("");
+                  }}>Add item</button></div>
+                  <small>Current catalogue prices apply when you save. Stock availability is checked before the update is accepted.</small>
+                </div>
+                <div className="order-edit-fields">
+                  <label>Recipient name<input value={orderEdit.customer_name} onChange={(event) => setOrderEdit({ ...orderEdit, customer_name: event.target.value })} maxLength={100} required /></label>
+                  <label>Country code<input value={orderEdit.phone_country_code} onChange={(event) => setOrderEdit({ ...orderEdit, phone_country_code: event.target.value })} placeholder="+27" required /></label>
+                  <label>Phone number<input value={orderEdit.phone_number} onChange={(event) => setOrderEdit({ ...orderEdit, phone_number: event.target.value })} maxLength={25} required /></label>
+                  <label>Province<input value={orderEdit.province} onChange={(event) => setOrderEdit({ ...orderEdit, province: event.target.value })} maxLength={80} required /></label>
+                  {orderEdit.delivery_method === "standard" && <>
+                    <label>Address line 1<input value={orderEdit.address_line1} onChange={(event) => setOrderEdit({ ...orderEdit, address_line1: event.target.value })} maxLength={160} required /></label>
+                    <label>Address line 2<input value={orderEdit.address_line2} onChange={(event) => setOrderEdit({ ...orderEdit, address_line2: event.target.value })} maxLength={160} /></label>
+                    <label>City<input value={orderEdit.city} onChange={(event) => setOrderEdit({ ...orderEdit, city: event.target.value })} maxLength={100} required /></label>
+                    <label>Postal code<input value={orderEdit.postal_code} onChange={(event) => setOrderEdit({ ...orderEdit, postal_code: event.target.value })} maxLength={20} required /></label>
+                  </>}
+                </div>
+                {error && <p role="alert" className="error">{error}</p>}
+                <div className="account-edit-actions"><button className="primary" type="submit" disabled={loading}>{loading ? "Saving…" : "Save order changes"}</button><button type="button" onClick={() => { setOrderEdit(null); setEditingOrderId(""); }}>Cancel</button></div>
+              </form>}
+
+              <div className="customer-timeline">
+                <h3>Order trace</h3>
+                {error && <p role="alert" className="error">{error}</p>}
+                {trace ? (
+                  <>
+                    {trace.source_events.map((event) => (
+                      <code className="customer-source-event" key={event.event_id}>{event.event_type} · {event.event_id}<small>{event.topic} · {event.event_time}</small></code>
+                    ))}
+                    {trace.source_events.length === 0 && <p>No source event is stored for this order.</p>}
+                    <div className="timeline-list">
+                      {trace.trace.map((item, index) => (
+                        <div key={`${item.stage}-${item.time}-${index}`}><i /><div><span>{item.stage}</span><strong>{item.state}</strong><small>{new Date(item.time).toLocaleString("en-ZA")}</small><p>{item.detail}</p></div></div>
+                      ))}
+                    </div>
+                  </>
+                ) : <p>Loading order trace…</p>}
+              </div>
+            </section>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
+
+function Totals({ totals }: { totals: { subtotal: number; deliveryFee: number; total: number; vat: number } }) {
+  return (
+    <dl className="totals">
+      <div><dt>Subtotal</dt><dd>{money(totals.subtotal)}</dd></div>
+      <div><dt>Delivery</dt><dd>{totals.deliveryFee === 0 ? "Free" : money(totals.deliveryFee)}</dd></div>
+      <div className="total"><dt>Total</dt><dd>{money(totals.total)}</dd></div>
+      <div><dt>VAT included</dt><dd>{money(totals.vat)}</dd></div>
+    </dl>
+  );
+}
+
+interface SupportConversation {
+  conversation_id: string;
+  customer_name: string;
+  customer_email: string;
+  status: "open" | "resolved";
+  updated_at: string;
+}
+
+interface SupportMessage {
+  message_id: string;
+  sender_type: "customer" | "admin";
+  sender_name: string;
+  body: string;
+  created_at: string;
+}
+
+function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string; defaultEmail: string }) {
+  const [open, setOpen] = useState(false);
+  const [accessToken, setAccessToken] = useState(() => localStorage.getItem("shopsmart_support_token") ?? "");
+  const [conversation, setConversation] = useState<SupportConversation | null>(null);
+  const [messages, setMessages] = useState<SupportMessage[]>([]);
+  const [name, setName] = useState(defaultName);
+  const [email, setEmail] = useState(defaultEmail);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!name && defaultName) setName(defaultName);
+    if (!email && defaultEmail) setEmail(defaultEmail);
+  }, [defaultName, defaultEmail]);
+
+  const loadConversation = async (token: string, conversationId?: string) => {
+    try {
+      const headers = { "X-Support-Token": token };
+      if (!conversationId) {
+        const listResponse = await fetch("/api/support/conversations", { headers });
+        if (!listResponse.ok) throw new Error("Your chat session could not be restored.");
+        const conversations = await listResponse.json() as SupportConversation[];
+        const storedId = localStorage.getItem("shopsmart_support_conversation");
+        const current = conversations.find((item) => item.conversation_id === storedId) ?? conversations[0];
+        if (!current) { setConversation(null); setMessages([]); return; }
+        conversationId = current.conversation_id;
+        localStorage.setItem("shopsmart_support_conversation", conversationId);
+      }
+      const response = await fetch(`/api/support/conversations/${conversationId}`, { headers });
+      if (!response.ok) throw new Error("This chat could not be loaded. Start a new conversation.");
+      const result = await response.json() as { conversation: SupportConversation; messages: SupportMessage[] };
+      setConversation(result.conversation);
+      setMessages(result.messages);
+      setError("");
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Chat is unavailable.");
+    }
+  };
+
+  useEffect(() => {
+    if (open && accessToken) void loadConversation(accessToken);
+  }, [open, accessToken]);
+
+  useEffect(() => {
+    if (!open || !accessToken || !conversation) return;
+    const timer = window.setInterval(() => void loadConversation(accessToken, conversation.conversation_id), 7000);
+    return () => window.clearInterval(timer);
+  }, [open, accessToken, conversation?.conversation_id]);
+
+  const sendMessage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!draft.trim()) return;
+    setLoading(true);
+    setError("");
+    try {
+      if (!conversation) {
+        const response = await fetch("/api/support/conversations", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sessionStorage.getItem("shopsmart_customer_token")
+              ? { Authorization: `Bearer ${sessionStorage.getItem("shopsmart_customer_token")}` }
+              : {})
+          },
+          body: JSON.stringify({ name, email, message: draft })
+        });
+        const result = await response.json() as { error?: string; access_token?: string; conversation?: SupportConversation; messages?: SupportMessage[] };
+        if (!response.ok || !result.access_token || !result.conversation) throw new Error(result.error ?? "Chat could not be started.");
+        localStorage.setItem("shopsmart_support_token", result.access_token);
+        localStorage.setItem("shopsmart_support_conversation", result.conversation.conversation_id);
+        setAccessToken(result.access_token);
+        setConversation(result.conversation);
+        setMessages(result.messages ?? []);
+      } else {
+        const response = await fetch(`/api/support/conversations/${conversation.conversation_id}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Support-Token": accessToken },
+          body: JSON.stringify({ message: draft })
+        });
+        const result = await response.json() as { error?: string };
+        if (!response.ok) throw new Error(result.error ?? "Message could not be sent.");
+        await loadConversation(accessToken, conversation.conversation_id);
+      }
+      setDraft("");
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Message could not be sent.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="support-chat-widget">
+      {open && <section className="support-chat-panel" aria-label="ShopSmart customer support chat">
+        <header className="support-chat-header">
+          <div><strong>ShopSmart support</strong><small>{conversation ? `Chat ${conversation.status}` : "We’re here to help"}</small></div>
+          <button type="button" aria-label="Close support chat" onClick={() => setOpen(false)}>×</button>
+        </header>
+        {conversation ? <div className="support-chat-messages" aria-live="polite">
+          {messages.map((message) => <article key={message.message_id} className={`support-chat-message ${message.sender_type}`}>
+            <small>{message.sender_type === "admin" ? "ShopSmart team" : "You"} · {new Date(message.created_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</small>
+            <p>{message.body}</p>
+          </article>)}
+          {messages.length === 0 && <p className="support-chat-empty">Send us a message to get started.</p>}
+        </div> : <div className="support-chat-intro"><p>Tell us what you need help with. A support agent will reply here.</p></div>}
+        <form className="support-chat-form" onSubmit={(event) => void sendMessage(event)}>
+          {!conversation && <>
+            <label>Your name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} autoComplete="name" required /></label>
+            <label>Email for replies<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} autoComplete="email" required /></label>
+          </>}
+          <label htmlFor="support-chat-draft">{conversation ? "Your message" : "How can we help?"}</label>
+          <textarea id="support-chat-draft" value={draft} onChange={(event) => setDraft(event.target.value)} rows={3} maxLength={2000} required />
+          {error && <p className="support-chat-error" role="alert">{error}</p>}
+          <button className="primary" type="submit" disabled={loading || !draft.trim()}>{loading ? "Sending…" : conversation ? "Send message" : "Start chat"}</button>
+        </form>
+        <p className="support-chat-privacy">Please don’t send card details or passwords.</p>
+      </section>}
+      <button className="support-chat-launch" type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        <span aria-hidden="true">{open ? "×" : "☏"}</span>{open ? "Close chat" : "Chat with us"}
+      </button>
+    </div>
+  );
+}
+
+export default App;

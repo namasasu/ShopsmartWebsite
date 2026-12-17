@@ -1,0 +1,24 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "ShopSmart Storefront",
+            "url": "http://localhost:5183",
+            "webRoot": "${workspaceFolder}/ShopSmart-VSCode/apps/storefront",
+            "preLaunchTask": "ShopSmart: Start development"
+        },
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "ShopSmart Admin",
+            "url": "http://localhost:5184",
+            "webRoot": "${workspaceFolder}/ShopSmart-VSCode/apps/admin",
+            "preLaunchTask": "ShopSmart: Start development"
+        }
+    ]
+}

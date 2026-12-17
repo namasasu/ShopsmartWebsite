@@ -1,0 +1,840 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+export type InventoryMovementType =
+  | "opening_balance"
+  | "receipt"
+  | "adjustment"
+  | "count_adjustment"
+  | "transfer_in"
+  | "transfer_out"
+  | "order_reservation"
+  | "order_release"
+  | "order_fulfilment";
+
+export interface InventoryLocation {
+  location_id: string;
+  code: string;
+  name: string;
+  gln: string | null;
+}
+
+export interface InventoryBalance {
+  sku: string;
+  location_id: string;
+  on_hand: number;
+  reserved: number;
+  available: number;
+  expired_units: number;
+  reorder_point: number;
+}
+
+export interface InventoryMovement {
+  movement_id: string;
+  sku: string;
+  location_id: string;
+  movement_type: InventoryMovementType;
+  on_hand_delta: number;
+  reserved_delta: number;
+  lot_code: string | null;
+  expiry_date: string | null;
+  reason: string;
+  reference_type: string | null;
+  reference_id: string | null;
+  actor: string;
+  created_at: string;
+}
+
+export interface OrderInventoryLine {
+  sku: string;
+  quantity: number;
+}
+
+export interface InventoryOrder {
+  order_id: string;
+  lines: OrderInventoryLine[];
+  status: string;
+  created_at: string;
+}
+
+export interface AdminUserRecord {
+  user_id: string;
+  email: string;
+  name: string;
+  password_hash: string;
+  password_salt: string;
+  permissions: string[];
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+}
+
+export interface CustomerAccountRecord {
+  customer_id: string;
+  email: string;
+  name: string;
+  phone: string;
+  password_hash: string;
+  password_salt: string;
+  consent_marketing: boolean;
+  consent_profiling: boolean;
+  created_at: string;
+  email_verified_at: string | null;
+  verification_token_hash: string | null;
+  verification_expires_at: string | null;
+}
+
+export interface SupportConversationRecord {
+  conversation_id: string;
+  customer_id: string | null;
+  customer_name: string;
+  customer_email: string;
+  access_token_hash: string;
+  status: "open" | "resolved";
+  assigned_admin_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupportMessageRecord {
+  message_id: string;
+  conversation_id: string;
+  sender_type: "customer" | "admin";
+  sender_id: string | null;
+  sender_name: string;
+  body: string;
+  created_at: string;
+}
+
+export class InventoryError extends Error {
+  readonly statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "InventoryError";
+    this.statusCode = statusCode;
+  }
+}
+
+interface LotBalance {
+  lot_code: string | null;
+  expiry_date: string | null;
+  on_hand: number;
+  reserved: number;
+}
+
+const DEFAULT_LOCATION: InventoryLocation = {
+  location_id: "LOC-JHB-WH",
+  code: "JHB-WH",
+  name: "Johannesburg warehouse",
+  gln: null
+};
+const SECOND_LOCATION: InventoryLocation = {
+  location_id: "LOC-CPT-STORE",
+  code: "CPT-STORE",
+  name: "Cape Town store",
+  gln: null
+};
+
+const STARTING_UNITS = [42, 18, 24, 12, 16, 20, 14, 18, 22, 25, 12, 15];
+const REORDER_POINTS = [12, 8, 10, 4, 6, 8, 5, 6, 6, 8, 4, 5];
+
+export class InventoryStore {
+  private readonly database: DatabaseSync;
+  private readonly locationId = DEFAULT_LOCATION.location_id;
+
+  constructor() {
+    const dataDirectory = resolve(process.env.SHOPSMART_DATA_DIR ?? "data");
+    const databasePath = resolve(process.env.SHOPSMART_DB_PATH ?? `${dataDirectory}/shopsmart.sqlite`);
+    mkdirSync(dirname(databasePath), { recursive: true });
+    this.database = new DatabaseSync(databasePath);
+    this.database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+    this.database.exec(`
+      CREATE TABLE IF NOT EXISTS inventory_locations (
+        location_id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        gln TEXT,
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+      );
+      CREATE TABLE IF NOT EXISTS inventory_movements (
+        movement_id TEXT PRIMARY KEY,
+        sku TEXT NOT NULL,
+        location_id TEXT NOT NULL REFERENCES inventory_locations(location_id),
+        movement_type TEXT NOT NULL,
+        on_hand_delta INTEGER NOT NULL,
+        reserved_delta INTEGER NOT NULL DEFAULT 0,
+        lot_code TEXT,
+        expiry_date TEXT,
+        reason TEXT NOT NULL,
+        reference_type TEXT,
+        reference_id TEXT,
+        actor TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS inventory_movements_sku_location_time
+        ON inventory_movements(sku, location_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS inventory_movements_reference
+        ON inventory_movements(reference_type, reference_id);
+      CREATE TABLE IF NOT EXISTS inventory_settings (
+        sku TEXT NOT NULL,
+        location_id TEXT NOT NULL REFERENCES inventory_locations(location_id),
+        reorder_point INTEGER NOT NULL DEFAULT 0 CHECK (reorder_point >= 0),
+        PRIMARY KEY (sku, location_id)
+      );
+      CREATE TABLE IF NOT EXISTS stored_orders (
+        order_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS catalogue_products (
+        sku TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS admin_users (
+        user_id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        permissions TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_login_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS customer_accounts (
+        customer_id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        consent_marketing INTEGER NOT NULL DEFAULT 0 CHECK (consent_marketing IN (0, 1)),
+        consent_profiling INTEGER NOT NULL DEFAULT 0 CHECK (consent_profiling IN (0, 1)),
+        created_at TEXT NOT NULL,
+        email_verified_at TEXT,
+        verification_token_hash TEXT,
+        verification_expires_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS support_conversations (
+        conversation_id TEXT PRIMARY KEY,
+        customer_id TEXT,
+        customer_name TEXT NOT NULL,
+        customer_email TEXT NOT NULL,
+        access_token_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+        assigned_admin_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS support_conversations_status_updated
+        ON support_conversations(status, updated_at DESC);
+      CREATE TABLE IF NOT EXISTS support_messages (
+        message_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES support_conversations(conversation_id),
+        sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'admin')),
+        sender_id TEXT,
+        sender_name TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS support_messages_conversation_time
+        ON support_messages(conversation_id, created_at);
+    `);
+    const customerAccountColumns = this.database.prepare("PRAGMA table_info(customer_accounts)").all() as Array<{ name: string }>;
+    for (const [columnName, declaration] of [
+      ["email_verified_at", "TEXT"],
+      ["verification_token_hash", "TEXT"],
+      ["verification_expires_at", "TEXT"]
+    ]) {
+      if (!customerAccountColumns.some((column) => column.name === columnName)) {
+        this.database.exec(`ALTER TABLE customer_accounts ADD COLUMN ${columnName} ${declaration}`);
+      }
+    }
+    this.database.prepare(`
+      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln)
+      VALUES (?, ?, ?, ?)
+    `).run(DEFAULT_LOCATION.location_id, DEFAULT_LOCATION.code, DEFAULT_LOCATION.name, DEFAULT_LOCATION.gln);
+    this.database.prepare(`
+      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln)
+      VALUES (?, ?, ?, ?)
+    `).run(SECOND_LOCATION.location_id, SECOND_LOCATION.code, SECOND_LOCATION.name, SECOND_LOCATION.gln);
+  }
+
+  initialize(products: Array<{ sku: string }>, seedOrders: InventoryOrder[]): InventoryOrder[] {
+    const movementCount = Number((this.database.prepare("SELECT COUNT(*) AS count FROM inventory_movements").get() as { count: number }).count);
+    if (movementCount === 0) {
+      this.transaction(() => {
+        products.forEach((product, index) => {
+          this.database.prepare(`
+            INSERT OR IGNORE INTO inventory_settings(sku, location_id, reorder_point)
+            VALUES (?, ?, ?)
+          `).run(product.sku, this.locationId, REORDER_POINTS[index] ?? 5);
+          this.database.prepare(`
+            INSERT OR IGNORE INTO inventory_settings(sku, location_id, reorder_point)
+            VALUES (?, ?, ?)
+          `).run(product.sku, SECOND_LOCATION.location_id, REORDER_POINTS[index] ?? 5);
+          this.insertMovement({
+            sku: product.sku,
+            location_id: this.locationId,
+            movement_type: "opening_balance",
+            on_hand_delta: STARTING_UNITS[index] ?? 10,
+            reserved_delta: 0,
+            lot_code: product.sku.startsWith("SS-GR-") ? `OPEN-${product.sku}` : null,
+            expiry_date: product.sku === "SS-GR-003" ? "2027-02-28" : product.sku.startsWith("SS-GR-") ? "2027-06-30" : null,
+            reason: "Initial demo balance; verify with a physical stock count",
+            reference_type: "opening_balance",
+            reference_id: "SHOPSMART-DEMO-OPENING",
+            actor: "system"
+          });
+        });
+      });
+    }
+
+    const storedOrderCount = Number((this.database.prepare("SELECT COUNT(*) AS count FROM stored_orders").get() as { count: number }).count);
+    if (storedOrderCount === 0) {
+      this.transaction(() => {
+        for (const order of seedOrders) {
+          this.database.prepare("INSERT INTO stored_orders(order_id, payload, created_at) VALUES (?, ?, ?)")
+            .run(order.order_id, JSON.stringify(order), order.created_at);
+          if (order.status !== "Cancelled" && order.status !== "Completed") {
+            this.reserveLines(order.order_id, order.lines, "system");
+          }
+        }
+      });
+    }
+
+    return this.database.prepare("SELECT payload FROM stored_orders ORDER BY created_at DESC")
+      .all().map((row) => JSON.parse(String((row as { payload: string }).payload)) as InventoryOrder);
+  }
+
+  loadCatalogueProducts<T extends { sku: string }>(seedProducts: T[]): T[] {
+    const now = new Date().toISOString();
+    const insertSeed = this.database.prepare(`
+      INSERT OR IGNORE INTO catalogue_products(sku, payload, updated_at) VALUES (?, ?, ?)
+    `);
+    this.transaction(() => {
+      for (const product of seedProducts) insertSeed.run(product.sku, JSON.stringify(product), now);
+    });
+    return this.database.prepare("SELECT payload FROM catalogue_products ORDER BY rowid")
+      .all().map((row) => JSON.parse(String((row as { payload: string }).payload)) as T);
+  }
+
+  saveCatalogueProduct<T extends { sku: string }>(product: T) {
+    this.database.prepare(`
+      INSERT INTO catalogue_products(sku, payload, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(sku) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+    `).run(product.sku, JSON.stringify(product), new Date().toISOString());
+  }
+
+  listLocations(): InventoryLocation[] {
+    return this.database.prepare(`
+      SELECT location_id, code, name, gln FROM inventory_locations WHERE active = 1 ORDER BY name
+    `).all() as unknown as InventoryLocation[];
+  }
+
+  registerProduct(sku: string) {
+    for (const location of [DEFAULT_LOCATION, SECOND_LOCATION]) {
+      this.database.prepare(`
+        INSERT OR IGNORE INTO inventory_settings(sku, location_id, reorder_point)
+        VALUES (?, ?, 5)
+      `).run(sku, location.location_id);
+    }
+  }
+
+  getAdminUserByEmail(email: string): AdminUserRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM admin_users WHERE email = ? COLLATE NOCASE")
+      .get(email) as Record<string, unknown> | undefined;
+    return row ? this.mapAdminUser(row) : undefined;
+  }
+
+  getAdminUserById(userId: string): AdminUserRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM admin_users WHERE user_id = ?").get(userId) as Record<string, unknown> | undefined;
+    return row ? this.mapAdminUser(row) : undefined;
+  }
+
+  listAdminUsers(): AdminUserRecord[] {
+    return this.database.prepare("SELECT * FROM admin_users ORDER BY name, email")
+      .all().map((row) => this.mapAdminUser(row as Record<string, unknown>));
+  }
+
+  createAdminUser(input: Pick<AdminUserRecord, "user_id" | "email" | "name" | "password_hash" | "password_salt" | "permissions">) {
+    const now = new Date().toISOString();
+    this.database.prepare(`
+      INSERT INTO admin_users(user_id, email, name, password_hash, password_salt, permissions, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(input.user_id, input.email, input.name, input.password_hash, input.password_salt, JSON.stringify(input.permissions), now, now);
+  }
+
+  updateAdminUser(userId: string, patch: { name?: string; permissions?: string[]; active?: boolean; password_hash?: string; password_salt?: string }) {
+    const current = this.getAdminUserById(userId);
+    if (!current) return undefined;
+    const updated = {
+      ...current,
+      name: patch.name ?? current.name,
+      permissions: patch.permissions ?? current.permissions,
+      active: patch.active ?? current.active,
+      password_hash: patch.password_hash ?? current.password_hash,
+      password_salt: patch.password_salt ?? current.password_salt,
+      updated_at: new Date().toISOString()
+    };
+    this.database.prepare(`
+      UPDATE admin_users SET name = ?, permissions = ?, active = ?, password_hash = ?, password_salt = ?, updated_at = ?
+      WHERE user_id = ?
+    `).run(updated.name, JSON.stringify(updated.permissions), updated.active ? 1 : 0,
+      updated.password_hash, updated.password_salt, updated.updated_at, userId);
+    return this.getAdminUserById(userId);
+  }
+
+  recordAdminLogin(userId: string) {
+    const now = new Date().toISOString();
+    this.database.prepare("UPDATE admin_users SET last_login_at = ?, updated_at = ? WHERE user_id = ?")
+      .run(now, now, userId);
+  }
+
+  private mapAdminUser(row: Record<string, unknown>): AdminUserRecord {
+    return {
+      user_id: String(row.user_id),
+      email: String(row.email),
+      name: String(row.name),
+      password_hash: String(row.password_hash),
+      password_salt: String(row.password_salt),
+      permissions: JSON.parse(String(row.permissions)) as string[],
+      active: Number(row.active) === 1,
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
+      last_login_at: row.last_login_at ? String(row.last_login_at) : null
+    };
+  }
+
+  getCustomerAccountByEmail(email: string): CustomerAccountRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM customer_accounts WHERE email = ? COLLATE NOCASE")
+      .get(email) as Record<string, unknown> | undefined;
+    return row ? this.mapCustomerAccount(row) : undefined;
+  }
+
+  getCustomerAccountById(customerId: string): CustomerAccountRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM customer_accounts WHERE customer_id = ?")
+      .get(customerId) as Record<string, unknown> | undefined;
+    return row ? this.mapCustomerAccount(row) : undefined;
+  }
+
+  listCustomerAccounts(): CustomerAccountRecord[] {
+    return this.database.prepare("SELECT * FROM customer_accounts ORDER BY name, email")
+      .all().map((row) => this.mapCustomerAccount(row as Record<string, unknown>));
+  }
+
+  createCustomerAccount(input: CustomerAccountRecord) {
+    this.database.prepare(`
+      INSERT INTO customer_accounts(customer_id, email, name, phone, password_hash, password_salt, consent_marketing, consent_profiling, created_at, email_verified_at, verification_token_hash, verification_expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.customer_id, input.email, input.name, input.phone, input.password_hash, input.password_salt,
+      input.consent_marketing ? 1 : 0, input.consent_profiling ? 1 : 0, input.created_at,
+      input.email_verified_at, input.verification_token_hash, input.verification_expires_at);
+  }
+
+  verifyCustomerAccount(customerId: string) {
+    this.database.prepare(`
+      UPDATE customer_accounts SET email_verified_at = ?, verification_token_hash = NULL, verification_expires_at = NULL
+      WHERE customer_id = ?
+    `).run(new Date().toISOString(), customerId);
+    return this.getCustomerAccountById(customerId);
+  }
+
+  setCustomerVerification(customerId: string, tokenHash: string, expiresAt: string) {
+    this.database.prepare(`
+      UPDATE customer_accounts SET verification_token_hash = ?, verification_expires_at = ? WHERE customer_id = ?
+    `).run(tokenHash, expiresAt, customerId);
+  }
+
+  updateCustomerAccount(customerId: string, patch: Pick<CustomerAccountRecord, "name" | "phone" | "consent_marketing" | "consent_profiling">) {
+    this.database.prepare(`
+      UPDATE customer_accounts SET name = ?, phone = ?, consent_marketing = ?, consent_profiling = ?
+      WHERE customer_id = ?
+    `).run(patch.name, patch.phone, patch.consent_marketing ? 1 : 0, patch.consent_profiling ? 1 : 0, customerId);
+    return this.getCustomerAccountById(customerId);
+  }
+
+  private mapCustomerAccount(row: Record<string, unknown>): CustomerAccountRecord {
+    return {
+      customer_id: String(row.customer_id),
+      email: String(row.email),
+      name: String(row.name),
+      phone: String(row.phone),
+      password_hash: String(row.password_hash),
+      password_salt: String(row.password_salt),
+      consent_marketing: Number(row.consent_marketing) === 1,
+      consent_profiling: Number(row.consent_profiling) === 1,
+      created_at: String(row.created_at),
+      email_verified_at: row.email_verified_at ? String(row.email_verified_at) : null,
+      verification_token_hash: row.verification_token_hash ? String(row.verification_token_hash) : null,
+      verification_expires_at: row.verification_expires_at ? String(row.verification_expires_at) : null
+    };
+  }
+
+  createSupportConversation(input: SupportConversationRecord) {
+    this.database.prepare(`
+      INSERT INTO support_conversations(
+        conversation_id, customer_id, customer_name, customer_email, access_token_hash,
+        status, assigned_admin_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.conversation_id, input.customer_id, input.customer_name, input.customer_email,
+      input.access_token_hash, input.status, input.assigned_admin_id, input.created_at, input.updated_at);
+    return this.getSupportConversation(input.conversation_id);
+  }
+
+  getSupportConversation(conversationId: string): SupportConversationRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM support_conversations WHERE conversation_id = ?")
+      .get(conversationId) as Record<string, unknown> | undefined;
+    return row ? this.mapSupportConversation(row) : undefined;
+  }
+
+  listSupportConversations(status: "open" | "resolved" | "all" = "open") {
+    const condition = status === "all" ? "" : "WHERE c.status = ?";
+    const rows = this.database.prepare(`
+      SELECT c.*,
+        (SELECT body FROM support_messages m WHERE m.conversation_id = c.conversation_id ORDER BY created_at DESC, message_id DESC LIMIT 1) AS last_message,
+        (SELECT sender_type FROM support_messages m WHERE m.conversation_id = c.conversation_id ORDER BY created_at DESC, message_id DESC LIMIT 1) AS last_sender_type,
+        (SELECT COUNT(*) FROM support_messages m WHERE m.conversation_id = c.conversation_id) AS message_count
+      FROM support_conversations c ${condition}
+      ORDER BY CASE c.status WHEN 'open' THEN 0 ELSE 1 END, c.updated_at DESC
+      LIMIT 200
+    `).all(...(status === "all" ? [] : [status])) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      ...this.mapSupportConversation(row),
+      last_message: String(row.last_message ?? ""),
+      last_sender_type: String(row.last_sender_type ?? "customer"),
+      message_count: Number(row.message_count ?? 0)
+    }));
+  }
+
+  listSupportMessages(conversationId: string): SupportMessageRecord[] {
+    return this.database.prepare(`
+      SELECT * FROM support_messages WHERE conversation_id = ? ORDER BY created_at, message_id
+    `).all(conversationId).map((row) => this.mapSupportMessage(row as Record<string, unknown>));
+  }
+
+  addSupportMessage(message: SupportMessageRecord, assignedAdminId?: string) {
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO support_messages(message_id, conversation_id, sender_type, sender_id, sender_name, body, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(message.message_id, message.conversation_id, message.sender_type, message.sender_id,
+        message.sender_name, message.body, message.created_at);
+      this.database.prepare(`
+        UPDATE support_conversations SET status = 'open', updated_at = ?,
+          assigned_admin_id = CASE WHEN ? IS NULL THEN assigned_admin_id ELSE COALESCE(assigned_admin_id, ?) END
+        WHERE conversation_id = ?
+      `).run(message.created_at, assignedAdminId ?? null, assignedAdminId ?? null, message.conversation_id);
+    });
+    return message;
+  }
+
+  updateSupportConversation(conversationId: string, patch: { status?: "open" | "resolved"; assigned_admin_id?: string | null }) {
+    const current = this.getSupportConversation(conversationId);
+    if (!current) return undefined;
+    const status = patch.status ?? current.status;
+    const assignedAdminId = patch.assigned_admin_id === undefined ? current.assigned_admin_id : patch.assigned_admin_id;
+    this.database.prepare(`
+      UPDATE support_conversations SET status = ?, assigned_admin_id = ?, updated_at = ? WHERE conversation_id = ?
+    `).run(status, assignedAdminId, new Date().toISOString(), conversationId);
+    return this.getSupportConversation(conversationId);
+  }
+
+  getSupportConversationByAccessHash(conversationId: string, tokenHash: string) {
+    const row = this.database.prepare(`
+      SELECT * FROM support_conversations WHERE conversation_id = ? AND access_token_hash = ?
+    `).get(conversationId, tokenHash) as Record<string, unknown> | undefined;
+    return row ? this.mapSupportConversation(row) : undefined;
+  }
+
+  listSupportConversationsByAccessHash(tokenHash: string) {
+    return this.database.prepare(`
+      SELECT c.* FROM support_conversations c WHERE c.access_token_hash = ? ORDER BY c.updated_at DESC LIMIT 50
+    `).all(tokenHash).map((row) => this.mapSupportConversation(row as Record<string, unknown>));
+  }
+
+  private mapSupportConversation(row: Record<string, unknown>): SupportConversationRecord {
+    return {
+      conversation_id: String(row.conversation_id),
+      customer_id: row.customer_id ? String(row.customer_id) : null,
+      customer_name: String(row.customer_name),
+      customer_email: String(row.customer_email),
+      access_token_hash: String(row.access_token_hash),
+      status: String(row.status) as SupportConversationRecord["status"],
+      assigned_admin_id: row.assigned_admin_id ? String(row.assigned_admin_id) : null,
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at)
+    };
+  }
+
+  private mapSupportMessage(row: Record<string, unknown>): SupportMessageRecord {
+    return {
+      message_id: String(row.message_id),
+      conversation_id: String(row.conversation_id),
+      sender_type: String(row.sender_type) as SupportMessageRecord["sender_type"],
+      sender_id: row.sender_id ? String(row.sender_id) : null,
+      sender_name: String(row.sender_name),
+      body: String(row.body),
+      created_at: String(row.created_at)
+    };
+  }
+
+  listBalances(): InventoryBalance[] {
+    return this.database.prepare(`
+      SELECT s.sku, s.location_id,
+        COALESCE(SUM(m.on_hand_delta), 0) AS on_hand,
+        COALESCE(SUM(m.reserved_delta), 0) AS reserved,
+        COALESCE(SUM(m.on_hand_delta), 0) - COALESCE(SUM(m.reserved_delta), 0)
+          - COALESCE(SUM(CASE WHEN m.expiry_date < date('now') THEN m.on_hand_delta - m.reserved_delta ELSE 0 END), 0) AS available,
+        COALESCE(SUM(CASE WHEN m.expiry_date < date('now') THEN m.on_hand_delta ELSE 0 END), 0) AS expired_units,
+        s.reorder_point
+      FROM inventory_settings s
+      LEFT JOIN inventory_movements m ON m.sku = s.sku AND m.location_id = s.location_id
+      GROUP BY s.sku, s.location_id, s.reorder_point
+      ORDER BY s.sku, s.location_id
+    `).all() as unknown as InventoryBalance[];
+  }
+
+  listMovements(sku?: string, locationId?: string, limit = 100): InventoryMovement[] {
+    const clauses: string[] = [];
+    const values: SQLInputValue[] = [];
+    if (sku) { clauses.push("sku = ?"); values.push(sku); }
+    if (locationId) { clauses.push("location_id = ?"); values.push(locationId); }
+    values.push(Math.max(1, Math.min(500, limit)));
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    return this.database.prepare(`
+      SELECT movement_id, sku, location_id, movement_type, on_hand_delta, reserved_delta,
+        lot_code, expiry_date, reason, reference_type, reference_id, actor, created_at
+      FROM inventory_movements ${where} ORDER BY created_at DESC LIMIT ?
+    `).all(...values) as unknown as InventoryMovement[];
+  }
+
+  receive(input: { sku: string; location_id: string; quantity: number; reason: string; lot_code?: string; expiry_date?: string; reference_id?: string }, actor: string) {
+    this.assertLocation(input.location_id);
+    if (input.expiry_date && !input.lot_code) throw new InventoryError("A lot code is required when recording an expiry date");
+    this.insertMovement({
+      sku: input.sku, location_id: input.location_id, movement_type: "receipt",
+      on_hand_delta: input.quantity, reserved_delta: 0, lot_code: input.lot_code ?? null,
+      expiry_date: input.expiry_date ?? null, reason: input.reason,
+      reference_type: input.reference_id ? "supplier_receipt" : "manual_receipt",
+      reference_id: input.reference_id ?? null, actor
+    });
+  }
+
+  adjust(input: { sku: string; location_id: string; quantity_delta: number; reason: string; lot_code?: string }, actor: string, type: "adjustment" | "count_adjustment" = "adjustment") {
+    this.assertLocation(input.location_id);
+    this.transaction(() => {
+      const balance = this.balance(input.sku, input.location_id);
+      if (balance.on_hand + input.quantity_delta < balance.reserved) {
+        throw new InventoryError("Adjustment would reduce stock below the quantity reserved for orders", 409);
+      }
+      if (input.quantity_delta < 0) {
+        let remaining = -input.quantity_delta;
+        const lots = this.availableLots(input.sku, input.location_id, false);
+        for (const lot of lots) {
+          const quantity = Math.min(remaining, lot.on_hand - lot.reserved);
+          if (quantity <= 0) continue;
+          this.insertMovement({
+            sku: input.sku, location_id: input.location_id, movement_type: type,
+            on_hand_delta: -quantity, reserved_delta: 0, lot_code: lot.lot_code,
+            expiry_date: lot.expiry_date, reason: input.reason,
+            reference_type: type, reference_id: randomUUID(), actor
+          });
+          remaining -= quantity;
+          if (remaining === 0) break;
+        }
+        if (remaining > 0) throw new InventoryError("The stock change cannot be allocated to unreserved lots", 409);
+        return;
+      }
+      this.insertMovement({
+        sku: input.sku, location_id: input.location_id, movement_type: type,
+        on_hand_delta: input.quantity_delta, reserved_delta: 0, lot_code: input.lot_code ?? null,
+        expiry_date: null, reason: input.reason, reference_type: type, reference_id: randomUUID(), actor
+      });
+    });
+  }
+
+  setReorderPoint(sku: string, locationId: string, reorderPoint: number) {
+    this.assertLocation(locationId);
+    this.database.prepare(`
+      INSERT INTO inventory_settings(sku, location_id, reorder_point) VALUES (?, ?, ?)
+      ON CONFLICT(sku, location_id) DO UPDATE SET reorder_point = excluded.reorder_point
+    `).run(sku, locationId, reorderPoint);
+  }
+
+  transfer(input: { sku: string; from_location_id: string; to_location_id: string; quantity: number; reason: string }, actor: string) {
+    this.assertLocation(input.from_location_id);
+    this.assertLocation(input.to_location_id);
+    if (input.from_location_id === input.to_location_id) throw new InventoryError("Choose two different locations");
+    this.transaction(() => {
+      const lots = this.availableLots(input.sku, input.from_location_id, true);
+      const totalAvailable = lots.reduce((sum, lot) => sum + lot.on_hand - lot.reserved, 0);
+      if (totalAvailable < input.quantity) throw new InventoryError(`Only ${totalAvailable} units are available to transfer`, 409);
+      const referenceId = randomUUID();
+      let remaining = input.quantity;
+      for (const lot of lots) {
+        const quantity = Math.min(remaining, lot.on_hand - lot.reserved);
+        if (quantity <= 0) continue;
+        this.insertMovement({ sku: input.sku, location_id: input.from_location_id, movement_type: "transfer_out", on_hand_delta: -quantity, reserved_delta: 0, lot_code: lot.lot_code, expiry_date: lot.expiry_date, reason: input.reason, reference_type: "transfer", reference_id: referenceId, actor });
+        this.insertMovement({ sku: input.sku, location_id: input.to_location_id, movement_type: "transfer_in", on_hand_delta: quantity, reserved_delta: 0, lot_code: lot.lot_code, expiry_date: lot.expiry_date, reason: input.reason, reference_type: "transfer", reference_id: referenceId, actor });
+        remaining -= quantity;
+        if (remaining === 0) break;
+      }
+    });
+  }
+
+  createOrder(order: InventoryOrder, actor = "storefront") {
+    this.transaction(() => {
+      this.reserveLines(order.order_id, order.lines, actor);
+      this.database.prepare("INSERT INTO stored_orders(order_id, payload, created_at) VALUES (?, ?, ?)")
+        .run(order.order_id, JSON.stringify(order), order.created_at);
+    });
+  }
+
+  transitionOrder(current: InventoryOrder, next: InventoryOrder, actor: string) {
+    this.transaction(() => {
+      const linesChanged = JSON.stringify(current.lines) !== JSON.stringify(next.lines);
+      if (linesChanged) {
+        if (current.status !== "Confirmed" || next.status !== "Confirmed") {
+          throw new InventoryError("Order items can only be changed before fulfilment starts", 409);
+        }
+        this.releaseOrder(current.order_id, current.lines, actor);
+        this.reserveLines(next.order_id, next.lines, actor);
+      }
+      if (next.status === "Cancelled" && current.status !== "Cancelled" && current.status !== "Completed") {
+        this.releaseOrder(current.order_id, current.lines, actor);
+      }
+      if (next.status === "Completed" && current.status !== "Completed" && current.status !== "Cancelled") {
+        if (this.orderHasExpiredReservation(current.order_id)) {
+          this.releaseOrder(current.order_id, current.lines, actor);
+          this.reserveLines(current.order_id, current.lines, actor);
+        }
+        this.fulfilOrder(current.order_id, current.lines, actor);
+      }
+      this.database.prepare("UPDATE stored_orders SET payload = ? WHERE order_id = ?")
+        .run(JSON.stringify(next), next.order_id);
+    });
+  }
+
+  private reserveLines(orderId: string, lines: OrderInventoryLine[], actor: string) {
+    const quantities = new Map<string, number>();
+    for (const line of lines) quantities.set(line.sku, (quantities.get(line.sku) ?? 0) + line.quantity);
+    for (const [sku, requested] of quantities) {
+      const lots = this.availableLots(sku, this.locationId, true);
+      const totalAvailable = lots.reduce((sum, lot) => sum + lot.on_hand - lot.reserved, 0);
+      if (totalAvailable < requested) throw new InventoryError(`${sku} has only ${totalAvailable} units available`, 409);
+      let remaining = requested;
+      for (const lot of lots) {
+        const quantity = Math.min(remaining, lot.on_hand - lot.reserved);
+        if (quantity <= 0) continue;
+        this.insertMovement({ sku, location_id: this.locationId, movement_type: "order_reservation", on_hand_delta: 0, reserved_delta: quantity, lot_code: lot.lot_code, expiry_date: lot.expiry_date, reason: `Reserved for order ${orderId}`, reference_type: "order", reference_id: orderId, actor });
+        remaining -= quantity;
+        if (remaining === 0) break;
+      }
+    }
+  }
+
+  private releaseOrder(orderId: string, lines: OrderInventoryLine[], actor: string) {
+    this.changeReservedForOrder(orderId, lines, actor, "order_release", "Cancelled order");
+  }
+
+  private fulfilOrder(orderId: string, lines: OrderInventoryLine[], actor: string) {
+    const reservations = this.database.prepare(`
+      SELECT sku, location_id, lot_code, expiry_date, SUM(reserved_delta) AS quantity
+      FROM inventory_movements WHERE reference_type = 'order' AND reference_id = ?
+      GROUP BY sku, location_id, lot_code, expiry_date HAVING SUM(reserved_delta) > 0
+    `).all(orderId) as unknown as Array<{ sku: string; location_id: string; lot_code: string | null; expiry_date: string | null; quantity: number }>;
+    const quantities = new Map<string, number>();
+    for (const line of lines) quantities.set(line.sku, (quantities.get(line.sku) ?? 0) + line.quantity);
+    for (const reservation of reservations) {
+      this.insertMovement({ sku: reservation.sku, location_id: reservation.location_id, movement_type: "order_fulfilment", on_hand_delta: -reservation.quantity, reserved_delta: -reservation.quantity, lot_code: reservation.lot_code, expiry_date: reservation.expiry_date, reason: `Fulfilled order ${orderId}`, reference_type: "order", reference_id: orderId, actor });
+      quantities.set(reservation.sku, (quantities.get(reservation.sku) ?? 0) - reservation.quantity);
+    }
+    if ([...quantities.values()].some((quantity) => quantity !== 0)) {
+      throw new InventoryError(`Order ${orderId} has no complete stock reservation`, 409);
+    }
+  }
+
+  private orderHasExpiredReservation(orderId: string) {
+    const today = new Date().toISOString().slice(0, 10);
+    return Boolean(this.database.prepare(`
+      SELECT 1 AS found FROM inventory_movements
+      WHERE reference_type = 'order' AND reference_id = ? AND expiry_date IS NOT NULL
+      GROUP BY sku, location_id, lot_code, expiry_date
+      HAVING SUM(reserved_delta) > 0 AND expiry_date < ?
+      LIMIT 1
+    `).get(orderId, today));
+  }
+
+  private changeReservedForOrder(orderId: string, lines: OrderInventoryLine[], actor: string, type: InventoryMovementType, action: string) {
+    const reservations = this.database.prepare(`
+      SELECT sku, location_id, lot_code, expiry_date, SUM(reserved_delta) AS quantity
+      FROM inventory_movements WHERE reference_type = 'order' AND reference_id = ?
+      GROUP BY sku, location_id, lot_code, expiry_date HAVING SUM(reserved_delta) > 0
+    `).all(orderId) as unknown as Array<{ sku: string; location_id: string; lot_code: string | null; expiry_date: string | null; quantity: number }>;
+    const quantities = new Map<string, number>();
+    for (const line of lines) quantities.set(line.sku, (quantities.get(line.sku) ?? 0) + line.quantity);
+    for (const reservation of reservations) {
+      this.insertMovement({ sku: reservation.sku, location_id: reservation.location_id, movement_type: type, on_hand_delta: 0, reserved_delta: -reservation.quantity, lot_code: reservation.lot_code, expiry_date: reservation.expiry_date, reason: `${action}: ${orderId}`, reference_type: "order", reference_id: orderId, actor });
+      quantities.set(reservation.sku, (quantities.get(reservation.sku) ?? 0) - reservation.quantity);
+    }
+    if ([...quantities.values()].some((quantity) => quantity !== 0)) {
+      throw new InventoryError(`Order ${orderId} has no complete stock reservation`, 409);
+    }
+  }
+
+  private balance(sku: string, locationId: string) {
+    const row = this.database.prepare(`
+      SELECT COALESCE(SUM(on_hand_delta), 0) AS on_hand,
+        COALESCE(SUM(reserved_delta), 0) AS reserved
+      FROM inventory_movements WHERE sku = ? AND location_id = ?
+    `).get(sku, locationId) as { on_hand: number; reserved: number };
+    return row;
+  }
+
+  private availableLots(sku: string, locationId: string, excludeExpired = true): LotBalance[] {
+    return this.database.prepare(`
+      SELECT lot_code, expiry_date, SUM(on_hand_delta) AS on_hand, SUM(reserved_delta) AS reserved,
+        MIN(created_at) AS first_received
+      FROM inventory_movements WHERE sku = ? AND location_id = ?
+      GROUP BY lot_code, expiry_date
+      HAVING SUM(on_hand_delta) - SUM(reserved_delta) > 0
+        AND (? = 0 OR expiry_date IS NULL OR expiry_date >= date('now'))
+      ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END, expiry_date, first_received
+    `).all(sku, locationId, excludeExpired ? 1 : 0) as unknown as LotBalance[];
+  }
+
+  private assertLocation(locationId: string) {
+    const exists = this.database.prepare("SELECT 1 AS found FROM inventory_locations WHERE location_id = ? AND active = 1").get(locationId);
+    if (!exists) throw new InventoryError("Inventory location was not found");
+  }
+
+  private insertMovement(input: Omit<InventoryMovement, "movement_id" | "created_at">) {
+    this.database.prepare(`
+      INSERT INTO inventory_movements(
+        movement_id, sku, location_id, movement_type, on_hand_delta, reserved_delta,
+        lot_code, expiry_date, reason, reference_type, reference_id, actor, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(randomUUID(), input.sku, input.location_id, input.movement_type, input.on_hand_delta,
+      input.reserved_delta, input.lot_code, input.expiry_date, input.reason, input.reference_type,
+      input.reference_id, input.actor, new Date().toISOString());
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}

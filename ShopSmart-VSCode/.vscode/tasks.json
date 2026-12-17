@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ShopSmart: Install dependencies",
+      "type": "npm",
+      "script": "install",
+      "path": "",
+      "problemMatcher": []
+    },
+    {
+      "label": "ShopSmart: Start development",
+      "type": "npm",
+      "script": "dev",
+      "path": "",
+      "isBackground": true,
+      "problemMatcher": {
+        "pattern": [{ "regexp": ".*" }],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".*",
+          "endsPattern": ".*Local:.*http://localhost:5183/.*"
+        }
+      }
+    },
+    {
+      "label": "ShopSmart: Type-check",
+      "type": "npm",
+      "script": "check",
+      "path": "",
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "ShopSmart: Build",
+      "type": "npm",
+      "script": "build",
+      "path": "",
+      "problemMatcher": "$tsc"
+    }
+  ]
+}

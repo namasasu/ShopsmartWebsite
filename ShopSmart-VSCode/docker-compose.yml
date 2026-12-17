@@ -1,0 +1,28 @@
+services:
+  shopsmart:
+    build:
+      context: .
+    init: true
+    ports:
+      - "${SHOPSMART_API_PORT:-4000}:4000"
+      - "${SHOPSMART_STOREFRONT_PORT:-5183}:5183"
+      - "${SHOPSMART_ADMIN_PORT:-5184}:5184"
+    environment:
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      SHOPSMART_EMAIL_FROM: "${SHOPSMART_EMAIL_FROM:-}"
+      SHOPSMART_SUPPORT_EMAIL: "${SHOPSMART_SUPPORT_EMAIL:-}"
+      SHOPSMART_STOREFRONT_URL: "${SHOPSMART_STOREFRONT_URL:-http://localhost:5183}"
+      SHOPSMART_PUBLIC_API_URL: "${SHOPSMART_PUBLIC_API_URL:-}"
+      PAYFAST_ENABLED: "${PAYFAST_ENABLED:-false}"
+      PAYFAST_MODE: "${PAYFAST_MODE:-sandbox}"
+      PAYFAST_MERCHANT_ID: "${PAYFAST_MERCHANT_ID:-}"
+      PAYFAST_MERCHANT_KEY: "${PAYFAST_MERCHANT_KEY:-}"
+      PAYFAST_PASSPHRASE: "${PAYFAST_PASSPHRASE:-}"
+    volumes:
+      - .:/app
+      - shopsmart_node_modules:/app/node_modules
+      - shopsmart_data:/app/data
+
+volumes:
+  shopsmart_node_modules:
+  shopsmart_data:

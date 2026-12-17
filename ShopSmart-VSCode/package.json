@@ -1,0 +1,16 @@
+{
+  "name": "shopsmart-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,store,admin -c blue,green,yellow \"npm run dev --workspace @shopsmart/api\" \"npm run dev --workspace @shopsmart/storefront\" \"npm run dev --workspace @shopsmart/admin\"",
+    "build": "npm run build --workspaces --if-present",
+    "check": "npm run check --workspaces --if-present",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

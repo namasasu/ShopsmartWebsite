@@ -1,0 +1,15 @@
+{
+  "folders": [
+    {
+      "name": "ShopSmart",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/dist": true
+    },
+    "typescript.tsdk": "node_modules/typescript/lib"
+  }
+}
