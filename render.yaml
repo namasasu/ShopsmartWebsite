@@ -24,16 +24,16 @@ services:
       - key: PAYFAST_ENABLED
         value: "false"
 
-  - type: static
+  - type: web
     name: shopsmart-storefront
-    env: node
+    env: static
     rootDir: ShopSmart-VSCode/apps/storefront
     buildCommand: "npm ci && npm run build"
     publishPath: dist
 
-  - type: static
+  - type: web
     name: shopsmart-admin
-    env: node
+    env: static
     rootDir: ShopSmart-VSCode/apps/admin
     buildCommand: "npm ci && npm run build"
     publishPath: dist
