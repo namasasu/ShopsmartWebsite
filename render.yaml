@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: shopsmart-api
+    env: node
+    rootDir: ShopSmart-VSCode/apps/api
+    buildCommand: "npm ci && npm run build"
+    startCommand: "node dist/server.js"
+    plan: starter
+    disk:
+      name: shopsmart-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD
+        generateValue: true
+      - key: SHOPSMART_STOREFRONT_URL
+        sync: false
+      - key: SHOPSMART_PUBLIC_API_URL
+        sync: false
+      - key: PAYFAST_ENABLED
+        value: "false"
+
+  - type: static
+    name: shopsmart-storefront
+    env: node
+    rootDir: ShopSmart-VSCode/apps/storefront
+    buildCommand: "npm ci && npm run build"
+    publishPath: dist
+
+  - type: static
+    name: shopsmart-admin
+    env: node
+    rootDir: ShopSmart-VSCode/apps/admin
+    buildCommand: "npm ci && npm run build"
+    publishPath: dist
