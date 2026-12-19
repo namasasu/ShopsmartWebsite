@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 
-type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Data quality" | "Users" | "My account";
+type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Data quality" | "Users" | "My account" | "AI Agent";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
 
 interface Product {
@@ -46,6 +47,19 @@ interface InventoryMovement {
   reference_id: string | null;
   actor: string;
   created_at: string;
+}
+
+interface SupplierReceiptException {
+  supplier_id: string;
+  delivery_id: string;
+  message: string | null;
+  received_at: string;
+}
+
+interface SupplierReceiptFeed {
+  configured: boolean;
+  endpoint: string;
+  exceptions: SupplierReceiptException[];
 }
 
 interface AdminUser {
@@ -166,10 +180,72 @@ interface Dashboard {
   needsAttention: string[];
 }
 
+interface AiAgentConfig {
+  enabled: boolean;
+  model: string;
+  system_prompt: string;
+  escalation_threshold: number;
+  updated_at: string;
+}
+
+interface AiConversationState {
+  conversation_id: string;
+  status: "active" | "escalated" | "closed";
+  last_ai_response_at: string | null;
+  context_summary: string | null;
+}
+
 const money = (value: number) =>
   new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(value);
 
 const STOREFRONT_URL = "http://localhost:5183";
+
+const ROLE_PERMISSIONS: Record<string, string[]> = {
+  "System Administrator": [
+    "dashboard:view", "performance:view",
+    "catalogue:view", "catalogue:manage",
+    "inventory:view", "inventory:manage",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage",
+    "support:view", "support:reply",
+    "data_quality:view", "data_quality:manage",
+    "access:manage", "access:grant"
+  ],
+  "Operations Manager": [
+    "dashboard:view", "performance:view",
+    "catalogue:view", "catalogue:manage",
+    "inventory:view", "inventory:manage",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage",
+    "support:view", "support:reply"
+  ],
+  "Inventory Manager": [
+    "dashboard:view",
+    "inventory:view", "inventory:manage",
+    "orders:view"
+  ],
+  "Catalogue Manager": [
+    "dashboard:view",
+    "catalogue:view", "catalogue:manage"
+  ],
+  "Order Manager": [
+    "dashboard:view",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage"
+  ],
+  "Support Agent": [
+    "dashboard:view",
+    "support:view", "support:reply"
+  ],
+  "Data Quality Analyst": [
+    "dashboard:view",
+    "data_quality:view", "data_quality:manage"
+  ],
+  "Viewer": [
+    "dashboard:view"
+  ]
+};
+
 const PAGE_PERMISSIONS: Record<Page, string[]> = {
   Dashboard: ["dashboard:view"],
   Performance: ["performance:view"],
@@ -179,10 +255,11 @@ const PAGE_PERMISSIONS: Record<Page, string[]> = {
   Customers: ["customers:view", "customers:manage"],
   Support: ["support:view", "support:reply"],
   "Data quality": ["data_quality:view", "data_quality:manage"],
-  Users: ["access:manage"],
+  Users: ["access:manage", "access:grant"],
+  "AI Agent": ["support:view", "support:reply"],
   "My account": []
 };
-const PAGE_ORDER: Page[] = ["Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "Data quality", "Users", "My account"];
+const PAGE_ORDER: Page[] = ["Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "AI Agent", "Data quality", "Users", "My account"];
 const firstPermittedPage = (permissions: string[]): Page => PAGE_ORDER.find((page) =>
   PAGE_PERMISSIONS[page].some((permission) => permissions.includes(permission)
     || (permission.endsWith(":view") && permissions.includes(`${permission.split(":")[0]}:manage`)))
@@ -202,6 +279,7 @@ function App() {
   const [quarantine, setQuarantine] = useState<QuarantineRecord[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [inventoryLocations, setInventoryLocations] = useState<InventoryLocation[]>([]);
+  const [supplierReceiptFeed, setSupplierReceiptFeed] = useState<SupplierReceiptFeed>({ configured: false, endpoint: "/api/integrations/suppliers/deliveries", exceptions: [] });
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [permissionDefinitions, setPermissionDefinitions] = useState<PermissionDefinition[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -210,6 +288,7 @@ function App() {
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [qualityActionKey, setQualityActionKey] = useState("");
   const adminAuthorization = { Authorization: `Bearer ${adminToken}` };
   const hasPermission = (permission: string) => adminPermissions.includes(permission);
   const canView = (targetPage: Page) => PAGE_PERMISSIONS[targetPage].some((permission) =>
@@ -251,7 +330,7 @@ function App() {
         const request = (allowed: boolean, endpoint: string) => allowed
           ? fetch(endpoint, { headers: adminAuthorization })
           : Promise.resolve(null);
-        const [dashboardResponse, productsResponse, ordersResponse, customersResponse, quarantineResponse, inventoryResponse, locationsResponse, usersResponse, permissionsResponse] = await Promise.all([
+        const [dashboardResponse, productsResponse, ordersResponse, customersResponse, quarantineResponse, inventoryResponse, locationsResponse, supplierFeedResponse, usersResponse, permissionsResponse] = await Promise.all([
           request(hasPermission("dashboard:view") || hasPermission("performance:view"), "/api/admin/dashboard"),
           request(canView("Catalogue"), "/api/admin/products"),
           request(canView("Orders"), "/api/admin/orders"),
@@ -259,10 +338,11 @@ function App() {
           request(canView("Data quality"), "/api/admin/data-quality"),
           request(canView("Inventory"), "/api/admin/inventory"),
           request(canView("Inventory"), "/api/admin/inventory/locations"),
+          request(canView("Inventory"), "/api/admin/inventory/supplier-exceptions"),
           request(hasPermission("access:manage"), "/api/admin/users"),
           request(hasPermission("access:manage"), "/api/admin/permissions")
         ]);
-        const responses = [dashboardResponse, productsResponse, ordersResponse, customersResponse, quarantineResponse, inventoryResponse, locationsResponse, usersResponse, permissionsResponse]
+        const responses = [dashboardResponse, productsResponse, ordersResponse, customersResponse, quarantineResponse, inventoryResponse, locationsResponse, supplierFeedResponse, usersResponse, permissionsResponse]
           .filter((response): response is Response => response !== null);
         if (responses.some((response) => !response.ok)) throw new Error("Some admin data could not be loaded for your permissions");
         if (dashboardResponse) setDashboard(await dashboardResponse.json() as Dashboard);
@@ -272,6 +352,7 @@ function App() {
         if (quarantineResponse) setQuarantine(await quarantineResponse.json() as QuarantineRecord[]);
         if (inventoryResponse) setInventory(await inventoryResponse.json() as InventoryItem[]);
         if (locationsResponse) setInventoryLocations(await locationsResponse.json() as InventoryLocation[]);
+        if (supplierFeedResponse) setSupplierReceiptFeed(await supplierFeedResponse.json() as SupplierReceiptFeed);
         if (usersResponse) setAdminUsers(await usersResponse.json() as AdminUser[]);
         if (permissionsResponse) setPermissionDefinitions(await permissionsResponse.json() as PermissionDefinition[]);
       } catch (caught: unknown) {
@@ -325,18 +406,24 @@ function App() {
   };
 
   const runQualityAction = async (id: string, action: "accept" | "reject" | "replay") => {
-    const response = await fetch(`/api/admin/data-quality/${id}/action`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...adminAuthorization },
-      body: JSON.stringify({ action })
-    });
-    if (!response.ok) {
-      setError("Data quality action failed");
-      return;
+    setQualityActionKey(`${id}:${action}`);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/admin/data-quality/${encodeURIComponent(id)}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...adminAuthorization },
+        body: JSON.stringify({ action })
+      });
+      const result = await response.json() as (QuarantineRecord & { replayed?: boolean; error?: string });
+      if (!response.ok) throw new Error(result.error ?? `Could not ${action} ${id}`);
+      setQuarantine((current) => current.map((item) => item.id === result.id ? result : item));
+      setNotice(action === "replay" ? `${id} replayed through all gates` : `${id} ${action === "accept" ? "accepted" : "rejected"}`);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : `Could not ${action} ${id}. Check your connection and try again.`);
+    } finally {
+      setQualityActionKey("");
     }
-    const result = await response.json() as QuarantineRecord & { replayed?: boolean };
-    setQuarantine((current) => current.map((item) => item.id === result.id ? result : item));
-    setNotice(action === "replay" ? `${id} replayed through all gates` : `${id} ${action}ed`);
   };
 
   const updateOrderStatus = async (orderId: string, status: OrderStatus, collectedBy?: string) => {
@@ -409,13 +496,15 @@ function App() {
   );
 
   const refreshInventory = async () => {
-    const [inventoryResponse, locationsResponse] = await Promise.all([
+    const [inventoryResponse, locationsResponse, supplierFeedResponse] = await Promise.all([
       fetch("/api/admin/inventory", { headers: adminAuthorization }),
-      fetch("/api/admin/inventory/locations", { headers: adminAuthorization })
+      fetch("/api/admin/inventory/locations", { headers: adminAuthorization }),
+      fetch("/api/admin/inventory/supplier-exceptions", { headers: adminAuthorization })
     ]);
-    if (!inventoryResponse.ok || !locationsResponse.ok) throw new Error("Inventory could not be refreshed");
+    if (!inventoryResponse.ok || !locationsResponse.ok || !supplierFeedResponse.ok) throw new Error("Inventory could not be refreshed");
     setInventory(await inventoryResponse.json() as InventoryItem[]);
     setInventoryLocations(await locationsResponse.json() as InventoryLocation[]);
+    setSupplierReceiptFeed(await supplierFeedResponse.json() as SupplierReceiptFeed);
   };
 
   const refreshAdminUsers = async () => {
@@ -495,6 +584,7 @@ function App() {
             products={products}
             activeCount={activeProductCount}
             canManage={hasPermission("catalogue:manage")}
+            adminToken={adminToken}
             selectedProduct={selectedProduct}
             setSelectedProduct={setSelectedProduct}
             saveProduct={() => void saveProduct()}
@@ -510,6 +600,7 @@ function App() {
           <InventoryView
             items={inventory}
             locations={inventoryLocations}
+            supplierReceiptFeed={supplierReceiptFeed}
             adminToken={adminToken}
             canManage={hasPermission("inventory:manage")}
             refreshInventory={refreshInventory}
@@ -534,8 +625,11 @@ function App() {
         {page === "Support" && (
           <SupportView adminToken={adminToken} canReply={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
         )}
+        {page === "AI Agent" && (
+          <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} />
+        )}
         {page === "Data quality" && (
-          <DataQualityView records={quarantine} canManage={hasPermission("data_quality:manage")} runAction={(id, action) => void runQualityAction(id, action)} />
+          <DataQualityView records={quarantine} dashboard={dashboard} canManage={hasPermission("data_quality:manage")} busyAction={qualityActionKey} runAction={(id, action) => void runQualityAction(id, action)} />
         )}
         {page === "Users" && hasPermission("access:manage") && (
           <AccessControlView users={adminUsers} permissions={permissionDefinitions} adminToken={adminToken} currentUserId={adminUserId} refreshUsers={refreshAdminUsers} onNotice={setNotice} onError={setError} />
@@ -686,6 +780,88 @@ function SupportView({
             <button className="primary" type="submit" disabled={loading || !draft.trim()}>{loading ? "Sending…" : "Send reply"}</button>
           </form> : <p className="support-readonly-note">You have read-only access to support conversations.</p>}
         </>}
+      </article>
+    </section>
+  );
+}
+
+function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; onError: (message: string) => void; onNotice: (message: string) => void }) {
+  const [config, setConfig] = useState<AiAgentConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testQuery, setTestQuery] = useState("");
+  const [testResponse, setTestResponse] = useState("");
+
+  useEffect(() => {
+    void fetch("/api/admin/ai-agent", { headers: { Authorization: `Bearer ${adminToken}` } })
+      .then((r) => r.ok ? r.json() as Promise<AiAgentConfig> : null)
+      .then((data) => data && setConfig(data))
+      .catch(() => onError("Failed to load AI agent config"));
+  }, [adminToken]);
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!config) return;
+    setSaving(true);
+    onError("");
+    try {
+      const response = await fetch("/api/admin/ai-agent", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify(config)
+      });
+      if (!response.ok) throw new Error("Failed to save AI agent config");
+      const saved = await response.json() as AiAgentConfig;
+      setConfig(saved);
+      onNotice("AI agent configuration saved");
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "Failed to save");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (!testQuery.trim()) return;
+    setTesting(true);
+    setTestResponse("");
+    try {
+      const response = await fetch("/api/admin/ai-agent/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ message: testQuery })
+      });
+      const result = await response.json() as { response?: string; error?: string };
+      setTestResponse(result.response ?? result.error ?? "No response");
+    } catch (caught: unknown) {
+      setTestResponse(caught instanceof Error ? caught.message : "Test failed");
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  if (!config) return <div className="panel"><p>Loading AI agent configuration…</p></div>;
+
+  return (
+    <section className="ai-agent-workspace">
+      <article className="panel">
+        <div className="panel-heading"><div><h2>AI Support Agent</h2><p>Configure the automated support assistant that replies to customer chats.</p></div></div>
+        <form onSubmit={handleSave}>
+          <label>
+            <input type="checkbox" checked={config.enabled} onChange={(e) => setConfig({ ...config, enabled: e.target.checked })} />
+            <span>Enable AI agent</span>
+          </label>
+          <label>Model<input value={config.model} onChange={(e) => setConfig({ ...config, model: e.target.value })} placeholder="gpt-4o-mini" /></label>
+          <label>Escalation threshold<input type="number" min="0" max="1" step="0.1" value={config.escalation_threshold} onChange={(e) => setConfig({ ...config, escalation_threshold: Number(e.target.value) })} /><small>Confidence threshold (0-1) for human escalation</small></label>
+          <label>System prompt<textarea value={config.system_prompt} onChange={(e) => setConfig({ ...config, system_prompt: e.target.value })} rows={8} placeholder="Instructions for the AI agent…" /></label>
+          <div className="access-form-actions"><button className="primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save configuration"}</button></div>
+        </form>
+      </article>
+      <article className="panel">
+        <div className="panel-heading"><div><h2>Test the AI agent</h2><p>Send a test message to see how the AI responds.</p></div></div>
+        <label>Test message<textarea value={testQuery} onChange={(e) => setTestQuery(e.target.value)} rows={3} placeholder="e.g., Where is my order SS261212-48213?" /></label>
+        <button className="primary" onClick={handleTest} disabled={testing || !testQuery.trim()}>{testing ? "Testing…" : "Test"}</button>
+        {testResponse && <div className="test-response"><strong>AI Response:</strong><pre>{testResponse}</pre></div>}
       </article>
     </section>
   );
@@ -914,6 +1090,7 @@ function CatalogueView({
   products,
   activeCount,
   canManage,
+  adminToken,
   selectedProduct,
   setSelectedProduct,
   saveProduct,
@@ -924,6 +1101,7 @@ function CatalogueView({
   products: Product[];
   activeCount: number;
   canManage: boolean;
+  adminToken: string;
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
   saveProduct: () => void;
@@ -931,6 +1109,39 @@ function CatalogueView({
   isAdding: boolean;
   cancelProduct: () => void;
 }) {
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState("");
+
+  const uploadProductImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !selectedProduct) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setImageUploadError("Choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImageUploadError("The image must be 5 MB or smaller.");
+      return;
+    }
+    setImageUploading(true);
+    setImageUploadError("");
+    try {
+      const response = await fetch("/api/admin/products/images", {
+        method: "POST",
+        headers: { "Content-Type": file.type, Authorization: `Bearer ${adminToken}` },
+        body: file
+      });
+      const result = await response.json() as { image_url?: string; error?: string };
+      if (!response.ok || !result.image_url) throw new Error(result.error ?? "Image upload failed");
+      setSelectedProduct({ ...selectedProduct, image: result.image_url });
+    } catch (caught: unknown) {
+      setImageUploadError(caught instanceof Error ? caught.message : "Image upload failed");
+    } finally {
+      setImageUploading(false);
+    }
+  };
+
   return (
     <section className="split-page">
       <article className="panel">
@@ -951,6 +1162,8 @@ function CatalogueView({
         <aside className="edit-panel">
           <h2>{isAdding ? "Add product" : "Edit product"}</h2>
           <div className="edit-photo"><img src={selectedProduct.image} alt={selectedProduct.name} /><span>{selectedProduct.category}</span></div>
+          <label className="product-image-upload">Product image<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadProductImage(event)} disabled={imageUploading} /><small>{imageUploading ? "Uploading…" : "PNG, JPEG, or WebP · up to 5 MB"}</small></label>
+          {imageUploadError && <p className="product-image-error" role="alert">{imageUploadError}</p>}
           {isAdding && <label>SKU<input value={selectedProduct.sku} onChange={(event) => setSelectedProduct({ ...selectedProduct, sku: event.target.value.toUpperCase() })} required /></label>}
           <label>GTIN (optional)<input inputMode="numeric" value={selectedProduct.gtin ?? ""} onChange={(event) => setSelectedProduct({ ...selectedProduct, gtin: event.target.value || null })} placeholder="8, 12, 13 or 14 digits" /></label>
           <label>Name<input value={selectedProduct.name} onChange={(event) => setSelectedProduct({ ...selectedProduct, name: event.target.value })} required /></label>
@@ -970,6 +1183,7 @@ type InventoryAction = "receive" | "count" | "adjust" | "transfer" | "reorder";
 function InventoryView({
   items,
   locations,
+  supplierReceiptFeed,
   adminToken,
   canManage,
   refreshInventory,
@@ -978,6 +1192,7 @@ function InventoryView({
 }: {
   items: InventoryItem[];
   locations: InventoryLocation[];
+  supplierReceiptFeed: SupplierReceiptFeed;
   adminToken: string;
   canManage: boolean;
   refreshInventory: () => Promise<void>;
@@ -1100,6 +1315,8 @@ function InventoryView({
       <section className="panel inventory-panel">
         <div className="panel-heading"><div><h2>Inventory</h2><p>Stock balances by SKU and location. Every change is recorded in the movement ledger.</p></div></div>
         <div className="inventory-demo-note" role="note"><strong>Demo opening balances.</strong> Count physical stock before relying on these quantities.</div>
+        <section className="inventory-demo-note" role="status"><strong>Supplier delivery feed: {supplierReceiptFeed.configured ? "configured" : "setup required"}.</strong> Accepted deliveries update stock automatically through <code>{supplierReceiptFeed.endpoint}</code>. Unknown products or locations appear in the exception list below.</section>
+        {supplierReceiptFeed.exceptions.length > 0 && <section className="supplier-exceptions"><h3>Supplier delivery exceptions <span>{supplierReceiptFeed.exceptions.length}</span></h3><p>Correct the product mapping or delivery details in the supplier system, then resend the same delivery ID.</p><div className="table-wrap"><table><thead><tr><th>Supplier</th><th>Delivery</th><th>Issue</th><th>Received</th></tr></thead><tbody>{supplierReceiptFeed.exceptions.map((item) => <tr key={`${item.supplier_id}-${item.delivery_id}`}><td>{item.supplier_id}</td><td>{item.delivery_id}</td><td>{item.message}</td><td>{new Date(item.received_at).toLocaleString("en-ZA")}</td></tr>)}</tbody></table></div></section>}
         <div className="inventory-filters">
           <label>Search SKU or product<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="SKU or product name" /></label>
           <label>Location<select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}><option value="all">All locations</option>{locations.map((location) => <option key={location.location_id} value={location.location_id}>{location.name}</option>)}</select></label>
@@ -1461,8 +1678,26 @@ function AccessControlView({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState("");
   const [granted, setGranted] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [roles, setRoles] = useState<string[]>([]);
+
+  useEffect(() => {
+    void fetch("/api/admin/roles", { headers: { Authorization: `Bearer ${adminToken}` } })
+      .then((r) => r.ok ? r.json() as Promise<string[]> : [])
+      .then((data) => setRoles(data))
+      .catch(() => {});
+  }, [adminToken]);
+
+  const handleRoleChange = (selectedRole: string) => {
+    setRole(selectedRole);
+    if (selectedRole && ROLE_PERMISSIONS[selectedRole]) {
+      setGranted([...ROLE_PERMISSIONS[selectedRole]]);
+    } else {
+      setGranted([]);
+    }
+  };
 
   const createUser = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -1472,7 +1707,7 @@ function AccessControlView({
       const response = await fetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ name, email, password, permissions: granted })
+        body: JSON.stringify({ name, email, password, role, permissions: granted })
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "User could not be created");
@@ -1481,6 +1716,7 @@ function AccessControlView({
       setName("");
       setEmail("");
       setPassword("");
+      setRole("");
       setGranted([]);
     } catch (caught: unknown) {
       onError(caught instanceof Error ? caught.message : "User could not be created");
@@ -1502,6 +1738,10 @@ function AccessControlView({
           <div className="access-user-fields">
             <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
             <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+            <label>Role<select value={role} onChange={(event) => handleRoleChange(event.target.value)} required>
+              <option value="">Choose a role</option>
+              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select></label>
             <label>Initial password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={12} autoComplete="new-password" required /><small>At least 12 characters</small></label>
           </div>
           <PermissionChecklist definitions={permissions} selected={granted} onToggle={toggleGrant} />
@@ -1594,27 +1834,287 @@ function AdminUserEditor({ user, definitions, adminToken, currentUserId, refresh
   );
 }
 
-function DataQualityView({ records, canManage, runAction }: { records: QuarantineRecord[]; canManage: boolean; runAction: (id: string, action: "accept" | "reject" | "replay") => void }) {
+type DataQualityTab = "Quarantine review" | "Quality trends" | "Rules";
+
+interface RuleCatalogEntry {
+  id: string;
+  catalog: "Products" | "Transactions" | "Gold Aggregates";
+  layer: string;
+  dimension: string;
+  severity: "P1" | "P2";
+  expression: string;
+  note: string;
+}
+
+const RULE_CATALOG: RuleCatalogEntry[] = [
+  { id: "DQ-PRD-STG-001", catalog: "Products", layer: "Staging", dimension: "Completeness", severity: "P1", expression: "MATNR IS NOT NULL", note: "Material number is the identity of record" },
+  { id: "DQ-PRD-STG-003", catalog: "Products", layer: "Staging", dimension: "Validity", severity: "P2", expression: "MTART IN ('FERT','HALB','ROH','HAWA')", note: "SAP material type domain" },
+  { id: "DQ-PRD-BRZ-001", catalog: "Products", layer: "Bronze", dimension: "Completeness", severity: "P1", expression: "_bronze_ingestion_timestamp IS NOT NULL AND _bronze_ingestion_date IS NOT NULL", note: "Mandatory audit trail" },
+  { id: "DQ-PRD-BRZ-004", catalog: "Products", layer: "Bronze", dimension: "Recon", severity: "P1", expression: "bronze row count == staging snapshot row count", note: "Daily dataset-level recon" },
+  { id: "DQ-PRD-SLV-001", catalog: "Products", layer: "Silver", dimension: "Completeness", severity: "P1", expression: "product_id IS NOT NULL", note: "Enforced as valid_product_id" },
+  { id: "DQ-PRD-SLV-002", catalog: "Products", layer: "Silver", dimension: "Completeness", severity: "P1", expression: "product_name IS NOT NULL AND length(product_name) > 0", note: "Enforced as valid_product_name" },
+  { id: "DQ-PRD-SLV-003", catalog: "Products", layer: "Silver", dimension: "Validity", severity: "P1", expression: "stock_quantity >= 0", note: "Enforced as non_negative_stock" },
+  { id: "DQ-PRD-SLV-005", catalog: "Products", layer: "Silver", dimension: "Validity", severity: "P2", expression: "material_type IN ('FERT','HALB','ROH','HAWA')", note: "Governed material type domain" },
+  { id: "DQ-PRD-SLV-007", catalog: "Products", layer: "Silver", dimension: "Validity", severity: "P2", expression: "plant_code IN ('ST001','ST002','ST003','ST004','ST005')", note: "Governed plant code domain" },
+  { id: "DQ-PRD-SLV-009", catalog: "Products", layer: "Silver", dimension: "Consistency", severity: "P2", expression: "product_id RLIKE '^[1-9][0-9]*$'", note: "Leading zeros have been stripped" },
+  { id: "DQ-PRD-XLY-001", catalog: "Products", layer: "Cross-layer", dimension: "Completeness", severity: "P2", expression: "gold row count == distinct silver product_id count", note: "Baseline 20 = 20 PASS" },
+  { id: "DQ-PRD-XLY-002", catalog: "Products", layer: "Gold", dimension: "Validity", severity: "P1", expression: "product_id IS NOT NULL AND total_sales_qty >= 0 AND total_revenue >= 0", note: "Enforced on product_performance" },
+  { id: "DQ-TRN-STG-001", catalog: "Transactions", layer: "Staging", dimension: "Completeness", severity: "P1", expression: "ZPOS_TRANS_ID IS NOT NULL", note: "POS identity of record" },
+  { id: "DQ-TRN-STG-004", catalog: "Transactions", layer: "Staging", dimension: "Completeness", severity: "P1", expression: "order_id IS NOT NULL", note: "E-commerce identity of record" },
+  { id: "DQ-TRN-BRZ-001", catalog: "Transactions", layer: "Bronze", dimension: "Completeness", severity: "P1", expression: "_bronze_ingestion_timestamp IS NOT NULL AND _bronze_ingestion_date IS NOT NULL", note: "Mandatory audit trail" },
+  { id: "DQ-TRN-BRZ-003", catalog: "Transactions", layer: "Bronze", dimension: "Recon", severity: "P1", expression: "bronze per-run count == staging count for CDC window", note: "Dataset-level recon" },
+  { id: "DQ-TRN-SLV-001", catalog: "Transactions", layer: "Silver", dimension: "Completeness", severity: "P1", expression: "transaction_id IS NOT NULL", note: "Enforced as valid_transaction_id" },
+  { id: "DQ-TRN-SLV-002", catalog: "Transactions", layer: "Silver", dimension: "Completeness", severity: "P1", expression: "transaction_date IS NOT NULL", note: "Enforced as valid_transaction_date" },
+  { id: "DQ-TRN-SLV-003", catalog: "Transactions", layer: "Silver", dimension: "Validity", severity: "P1", expression: "transaction_amount > 0", note: "Enforced as positive_amount" },
+  { id: "DQ-TRN-SLV-004", catalog: "Transactions", layer: "Silver", dimension: "Validity", severity: "P1", expression: "currency IN ('ZAR','USD','EUR','GBP')", note: "ISO-4217 domain" },
+  { id: "DQ-TRN-SLV-005", catalog: "Transactions", layer: "Silver", dimension: "Validity", severity: "P1", expression: "channel IN ('POS','ECOMMERCE')", note: "Governed channel domain" },
+  { id: "DQ-TRN-SLV-009", catalog: "Transactions", layer: "Silver", dimension: "Referential", severity: "P1", expression: "product_id IS NULL OR product_id IN (SELECT product_id FROM silver.products)", note: "Zero orphan baseline" },
+  { id: "DQ-TRN-SLV-010", catalog: "Transactions", layer: "Silver", dimension: "Master coverage", severity: "P2", expression: "transactions with customer_id in silver.customers >= 90% [TBC]", note: "Current baseline 32% — known gap" },
+  { id: "DQ-TRN-SLV-011", catalog: "Transactions", layer: "Silver", dimension: "Completeness", severity: "P2", expression: "product_id IS NOT NULL for ECOMMERCE rows [TBC]", note: "1000/3000 NULL baseline; order lines required" },
+  { id: "DQ-TRN-SLV-013", catalog: "Transactions", layer: "Silver", dimension: "Referential", severity: "P2", expression: "member_id IN (SELECT customer_id FROM silver.customers)", note: "16 orphan baseline" },
+  { id: "DQ-TRN-XLY-001", catalog: "Transactions", layer: "Gold", dimension: "Recon", severity: "P1", expression: "SUM(sales_daily_agg.daily_revenue) == SUM(silver.transactions.transaction_amount)", note: "Baseline pass" },
+  { id: "DQ-TRN-XLY-004", catalog: "Transactions", layer: "Gold", dimension: "De-identification", severity: "P1", expression: "no direct PII in gold transaction-derived tables", note: "Inherits loyalty de-identification rule" },
+  { id: "DQ-GLD-SDA-001", catalog: "Gold Aggregates", layer: "Gold", dimension: "Completeness", severity: "P1", expression: "transaction_date IS NOT NULL", note: "Sales daily aggregate" },
+  { id: "DQ-GLD-SDA-006", catalog: "Gold Aggregates", layer: "Gold", dimension: "Recon", severity: "P1", expression: "SUM(daily_revenue) == SUM(silver transaction_amount)", note: "Baseline exact match" },
+  { id: "DQ-GLD-PP-001", catalog: "Gold Aggregates", layer: "Gold", dimension: "Completeness/Validity", severity: "P1", expression: "product_id IS NOT NULL AND total_sales_qty >= 0 AND total_revenue >= 0", note: "Enforced on product_performance" },
+  { id: "DQ-GLD-C360-003", catalog: "Gold Aggregates", layer: "Gold", dimension: "De-identification", severity: "P1", expression: "no email, mobile_phone, full_name or street_address columns", note: "Customer 360 PII-free check" },
+  { id: "DQ-GLD-EVD-001", catalog: "Gold Aggregates", layer: "Evidence", dimension: "Timeliness", severity: "P2", expression: "latest check_timestamp within 26h", note: "Daily 06:30 SAST monitoring-of-monitoring" },
+];
+
+function DataQualityView({ records, dashboard, canManage, busyAction, runAction }: { records: QuarantineRecord[]; dashboard: Dashboard | null; canManage: boolean; busyAction: string; runAction: (id: string, action: "accept" | "reject" | "replay") => void }) {
+  const [tab, setTab] = useState<DataQualityTab>("Quarantine review");
+  const [ruleCatalog, setRuleCatalog] = useState<"All" | RuleCatalogEntry["catalog"]>("All");
+  const [ruleSearch, setRuleSearch] = useState("");
+  const [selectedRecordId, setSelectedRecordId] = useState(records[0]?.id ?? "");
+  const selectedRecord = records.find((record) => record.id === selectedRecordId) ?? records[0];
+  const [selectedRootCause, setSelectedRootCause] = useState<QuarantineRecord["root_cause"]>(selectedRecord?.root_cause ?? "Source defect");
+
+  useEffect(() => {
+    if (records.length > 0 && !records.some((record) => record.id === selectedRecordId)) {
+      setSelectedRecordId(records[0].id);
+    }
+  }, [records, selectedRecordId]);
+
+  useEffect(() => {
+    if (selectedRecord) setSelectedRootCause(selectedRecord.root_cause);
+  }, [selectedRecord?.id, selectedRecord?.root_cause]);
+
+  const visibleRules = RULE_CATALOG.filter((rule) =>
+    (ruleCatalog === "All" || rule.catalog === ruleCatalog)
+    && `${rule.id} ${rule.dimension} ${rule.expression} ${rule.note}`.toLowerCase().includes(ruleSearch.toLowerCase())
+  );
+
   return (
-    <section>
-      <article className="panel">
-        <div className="panel-heading"><div><h2>Quarantine review</h2><p>Critical failures require a steward decision</p></div></div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Record</th><th>Source</th><th>Failed rule</th><th>Root cause</th><th>Status</th>{canManage && <th>Action</th>}</tr></thead>
-            <tbody>{records.map((record) => (
-              <tr key={record.id}>
-                <td>{record.id}</td><td>{record.source}</td><td>{record.failed_rule}</td><td>{record.root_cause}</td><td><span className={`status ${record.status.toLowerCase()}`}>{record.status}</span></td>
-                {canManage && <td className="actions"><button onClick={() => runAction(record.id, "replay")}>Replay</button><button onClick={() => runAction(record.id, "accept")}>Accept</button><button onClick={() => runAction(record.id, "reject")}>Reject</button></td>}
-              </tr>
-            ))}</tbody>
-          </table>
+    <section className="data-quality-workspace">
+      <div className="data-quality-tabs" role="tablist" aria-label="Data quality sections">
+        {(["Quarantine review", "Quality trends", "Rules"] as DataQualityTab[]).map((name) => (
+          <button key={name} type="button" role="tab" aria-selected={tab === name} className={tab === name ? "active" : ""} onClick={() => setTab(name)}>{name}</button>
+        ))}
+      </div>
+
+      {tab === "Quarantine review" && (
+        <div role="tabpanel">
+          <article className="panel">
+            <div className="panel-heading"><div><h2>Quarantine review</h2><p>Critical failures require a steward decision</p></div></div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Record</th><th>Source</th><th>Failed rule</th><th>Severity</th><th>Root cause</th><th>Status</th></tr></thead>
+                <tbody>{records.map((record) => (
+                  <tr
+                    key={record.id}
+                    className={selectedRecord?.id === record.id ? "selected-record" : ""}
+                    onClick={() => setSelectedRecordId(record.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedRecordId(record.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    aria-selected={selectedRecord?.id === record.id}
+                  >
+                    <td><strong>{record.id}</strong></td><td>{record.source}</td><td>{record.failed_rule}</td><td><span className={`severity ${record.severity.toLowerCase()}`}>{record.severity}</span></td><td>{record.root_cause}</td><td><span className={`status ${record.status.toLowerCase()}`}>{record.status}</span></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </article>
+          {selectedRecord ? (
+            <article className="panel selected-record-review">
+              <div className="panel-heading">
+                <div><h2>Review selected record</h2><p>{selectedRecord.id} · {selectedRecord.source}</p></div>
+                <span className={`status ${selectedRecord.status.toLowerCase()}`}>{selectedRecord.status}</span>
+              </div>
+              <dl className="selected-record-details">
+                <div><dt>Failed rule</dt><dd>{selectedRecord.failed_rule}</dd></div>
+                <div><dt>Severity</dt><dd><span className={`severity ${selectedRecord.severity.toLowerCase()}`}>{selectedRecord.severity}</span></dd></div>
+                <div><dt>Root cause</dt><dd>
+                  <select value={selectedRootCause} onChange={(event) => setSelectedRootCause(event.target.value as QuarantineRecord["root_cause"])}>
+                    <option>Source defect</option>
+                    <option>Mapping gap</option>
+                    <option>Rule defect</option>
+                  </select>
+                </dd></div>
+              </dl>
+              <p className="selected-record-guidance">Classify the cause, correct the source or mapping if possible, then replay through the same gates. If the failure is accepted operationally, record the Data Owner and waiver expiry.</p>
+              {canManage && (
+                <div className="selected-record-actions">
+                  <button type="button" className="primary" disabled={Boolean(busyAction)} onClick={() => runAction(selectedRecord.id, "replay")}>{busyAction === `${selectedRecord.id}:replay` ? "Replaying…" : "Correct and replay"}</button>
+                  <button type="button" disabled={Boolean(busyAction) || selectedRecord.status !== "Open"} onClick={() => runAction(selectedRecord.id, "accept")}>{busyAction === `${selectedRecord.id}:accept` ? "Accepting…" : "Accept with exception"}</button>
+                  <button type="button" disabled={Boolean(busyAction) || selectedRecord.status !== "Open"} onClick={() => runAction(selectedRecord.id, "reject")}>{busyAction === `${selectedRecord.id}:reject` ? "Rejecting…" : "Reject"}</button>
+                </div>
+              )}
+            </article>
+          ) : (
+            <article className="panel"><p>No quarantined records are currently available for review.</p></article>
+          )}
+          <article className="workflow">
+            <h2>Quarantine workflow</h2>
+            <p><strong>Gate 1 or 2 failure</strong> → quarantine store → domain steward review → corrected replay through the same gates or a time-boxed Data Owner exception.</p>
+          </article>
         </div>
-      </article>
-      <article className="workflow">
-        <h2>Quarantine workflow</h2>
-        <p><strong>Gate 1 or 2 failure</strong> → quarantine store → steward review → corrected replay or documented exception.</p>
-      </article>
+      )}
+
+      {tab === "Quality trends" && (
+        <div role="tabpanel" className="quality-trends">
+          <div className="metric-grid">
+            <article className="highlight"><span>Quarantine rate</span><strong>{dashboard?.quarantineRate ?? 0}%</strong><small>Target under 1%</small></article>
+            <article><span>Gold freshness</span><strong>{dashboard?.goldFreshnessMinutes ?? 0} min</strong><small>Target 30 min</small></article>
+            <article><span>Batch halt threshold</span><strong>5%</strong><small>Promotions halt above threshold</small></article>
+            <article><span>Evidence window</span><strong>26h</strong><small>Daily monitoring SLA</small></article>
+          </div>
+          <div className="quality-dashboard-heading">
+            <div><h2>Stewardship trends</h2><p>Illustrative daily and run-level signals; replace values with gold.dq_dataset_check_results feeds.</p></div>
+            <span>Last 7 runs</span>
+          </div>
+          <div className="quality-chart-grid">
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Quarantine rate trend</h3><p>Percent of records quarantined</p></div><strong className="chart-kpi good">{dashboard?.quarantineRate ?? 0.7}%</strong></div>
+              <svg className="line-chart" viewBox="0 0 420 170" role="img" aria-label="Quarantine rate line chart">
+                <line x1="34" y1="25" x2="34" y2="138" /><line x1="34" y1="138" x2="405" y2="138" />
+                <line className="target-line" x1="34" y1="84" x2="405" y2="84" />
+                <polyline points="34,104 95,96 156,112 217,91 278,99 339,88 405,94" />
+                {[34,95,156,217,278,339,405].map((x, index) => <circle key={x} cx={x} cy={[104,96,112,91,99,88,94][index]} r="4" />)}
+              </svg>
+              <div className="chart-axis"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+              <p className="chart-caption"><span className="legend-line">—</span> Actual <span className="legend-target">- -</span> 1% target</p>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Gold freshness</h3><p>Intraday sales summary lag</p></div><strong className="chart-kpi">{dashboard?.goldFreshnessMinutes ?? 24}m</strong></div>
+              <div className="freshness-gauge" style={{ "--gauge": `${Math.min(100, ((dashboard?.goldFreshnessMinutes ?? 24) / 30) * 100)}%` } as CSSProperties}>
+                <div><strong>{dashboard?.goldFreshnessMinutes ?? 24}</strong><span>minutes</span></div>
+              </div>
+              <div className="gauge-scale"><span>0m</span><span>30m target</span></div>
+              <p className="chart-caption">Within the 30-minute operational target.</p>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Check outcomes</h3><p>Latest dataset check run</p></div><strong className="chart-kpi good">92%</strong></div>
+              <div className="donut-layout">
+                <div className="donut outcomes-donut"><span><strong>92%</strong><small>pass</small></span></div>
+                <div className="donut-legend"><span><i className="pass" />Pass <strong>46</strong></span><span><i className="warn" />Warn <strong>3</strong></span><span><i className="fail" />Fail <strong>1</strong></span></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Severity posture</h3><p>P1 block vs P2 monitor</p></div></div>
+              <div className="stacked-severity" aria-label="P1 and P2 rule counts">
+                <div className="stacked-severity-bar"><i className="p1" style={{ width: "38%" }} /><i className="p2" style={{ width: "62%" }} /></div>
+              </div>
+              <div className="severity-counts"><div><i className="p1" /><span>P1 / BLOCK</span><strong>19</strong></div><div><i className="p2" /><span>P2 / WARN</span><strong>31</strong></div></div>
+              <p className="chart-caption">Silver P1 rules block; P2 rules measure or warn.</p>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Checks by layer</h3><p>Pass rate by pipeline layer</p></div></div>
+              <div className="horizontal-bars">
+                <div><span>Staging</span><i><b style={{ width: "88%" }} /></i><strong>88%</strong></div>
+                <div><span>Bronze</span><i><b style={{ width: "76%" }} /></i><strong>76%</strong></div>
+                <div><span>Silver</span><i><b style={{ width: "94%" }} /></i><strong>94%</strong></div>
+                <div><span>Gold</span><i><b style={{ width: "97%" }} /></i><strong>97%</strong></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Open incidents by domain</h3><p>Current quarantine ownership</p></div></div>
+              <div className="vertical-bars" aria-label="Open incidents by domain">
+                <div><i style={{ height: "30%" }} /><span>Cust.</span><strong>3</strong></div>
+                <div><i style={{ height: "80%" }} /><span>Prod.</span><strong>8</strong></div>
+                <div><i style={{ height: "100%" }} /><span>Trans.</span><strong>10</strong></div>
+                <div><i style={{ height: "50%" }} /><span>Gold</span><strong>5</strong></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Recon status</h3><p>Cross-layer agreement</p></div></div>
+              <div className="recon-status">
+                <div className="pass"><i>✓</i><span><strong>Transactions → Gold</strong><small>Exact revenue match</small></span></div>
+                <div className="pass"><i>✓</i><span><strong>Products → Gold</strong><small>20 of 20 master rows</small></span></div>
+                <div className="warn"><i>!</i><span><strong>Transactions → Customer</strong><small>32% coverage; proposed 90%</small></span></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Rule catalog coverage</h3><p>Implemented vs catalogued rules</p></div><strong className="chart-kpi">68%</strong></div>
+              <div className="coverage-layout">
+                <div className="donut coverage-donut"><span><strong>68%</strong><small>covered</small></span></div>
+                <div className="coverage-stats"><span><strong>34</strong> implemented</span><span><strong>16</strong> gaps / TBC</span></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Exception aging</h3><p>Active waivers by remaining days</p></div></div>
+              <div className="horizontal-bars exception-bars">
+                <div><span>0–7d</span><i><b style={{ width: "20%" }} /></i><strong>2</strong></div>
+                <div><span>8–30d</span><i><b style={{ width: "50%" }} /></i><strong>5</strong></div>
+                <div><span>31–60d</span><i><b style={{ width: "30%" }} /></i><strong>3</strong></div>
+                <div><span>Expired</span><i><b style={{ width: "10%" }} /></i><strong>1</strong></div>
+              </div>
+            </article>
+
+            <article className="chart-card">
+              <div className="chart-card-heading"><div><h3>Evidence timeliness</h3><p>Daily DQ evidence runs (06:30 SAST)</p></div></div>
+              <div className="timeline-chart">
+                {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((day, index) => (
+                  <div key={day}><span>{day}</span><i className={index === 5 ? "late" : ""} /><small>{[41,38,44,37,42,65,39][index]}m</small></div>
+                ))}
+              </div>
+              <p className="chart-caption">26-hour monitoring window; Saturday run outside visual target.</p>
+            </article>
+          </div>
+        </div>
+      )}
+
+      {tab === "Rules" && (
+        <div role="tabpanel" className="rule-catalog-workspace">
+          <article className="panel">
+            <div className="panel-heading"><div><h2>Rule catalogs</h2><p>Products, transactions and Gold aggregates — baseline 2026-12-19</p></div></div>
+            <div className="rule-catalog-controls">
+              <label>Catalog<select value={ruleCatalog} onChange={(event) => setRuleCatalog(event.target.value as "All" | RuleCatalogEntry["catalog"])}><option>All</option><option>Products</option><option>Transactions</option><option>Gold Aggregates</option></select></label>
+              <label>Search rules<input value={ruleSearch} onChange={(event) => setRuleSearch(event.target.value)} placeholder="Rule ID, dimension or expression" /></label>
+            </div>
+            <div className="table-wrap rule-catalog-table">
+              <table>
+                <thead><tr><th>Rule</th><th>Catalog / layer</th><th>Dimension</th><th>Severity</th><th>Expression / metric</th><th>Stewardship note</th></tr></thead>
+                <tbody>{visibleRules.map((rule) => (
+                  <tr key={rule.id}><td><strong>{rule.id}</strong></td><td>{rule.catalog}<small>{rule.layer}</small></td><td>{rule.dimension}</td><td><span className={`severity ${rule.severity.toLowerCase()}`}>{rule.severity}</span></td><td><code>{rule.expression}</code></td><td>{rule.note}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </article>
+          <article className="panel standards-summary">
+            <h2>Standards and stewardship context</h2>
+            <div className="quality-trend-grid">
+              <div><span>Steward domains</span><strong>Customer/Loyalty, Products, Transactions, Sales/Gold</strong><small>Domain stewards own catalogs, incidents and quarterly review.</small></div>
+              <div><span>Change control</span><strong>Steward + Data Owner sign-off</strong><small>Schema changes require steward review; Restricted-PII changes also require the Information Officer.</small></div>
+              <div><span>Classification</span><strong>Restricted PII → Internal</strong><small>Direct identifiers stay in staging/bronze/silver; gold and analytics are PII-free by design.</small></div>
+              <div><span>Governed domains</span><strong>Currency, channel, payment and master domains</strong><small>Domain changes follow source investigation, steward sign-off and rule/catalog updates.</small></div>
+            </div>
+            <p className="catalog-gap">The Loyalty PII catalog was referenced in the framework but was not included in the supplied products, transactions and Gold aggregate catalogs.</p>
+          </article>
+        </div>
+      )}
     </section>
   );
 }

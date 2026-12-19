@@ -1,13 +1,17 @@
 import cors from "cors";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import express, {
   type NextFunction,
   type Request,
   type Response
 } from "express";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { InventoryError, InventoryStore, type AdminUserRecord, type SupportConversationRecord, type SupportMessageRecord } from "./inventory-store.ts";
 import { createPayFastSignature, isValidPayFastSignature, type PayFastFields } from "./payfast.ts";
+import { AiSupportAgent } from "./ai-agent.ts";
 
 try {
   process.loadEnvFile(fileURLToPath(new URL("../../../.env", import.meta.url)));
@@ -25,6 +29,7 @@ interface Product {
   sku: string;
   name: string;
   category: Category;
+  subcategory?: string;
   price: number;
   wasPrice: number | null;
   description: string;
@@ -101,18 +106,46 @@ interface QuarantineRecord {
 }
 
 let products: Product[] = [
-  { sku: "SS-GR-001", name: "Rooibos tea, 80 bags", category: "Pantry", price: 39.99, wasPrice: null, description: "A smooth South African rooibos blend.", image: "/images/tea.jpg", status: "Active" },
-  { sku: "SS-GR-002", name: "Biltong, 250g", category: "Pantry", price: 89.99, wasPrice: 109.99, description: "Traditional savoury biltong.", image: "/images/biltong.jpg", status: "Active" },
-  { sku: "SS-GR-003", name: "Free-range eggs, 18", category: "Pantry", price: 64.99, wasPrice: null, description: "A tray of free-range eggs.", image: "/images/eggs.jpg", status: "Active" },
-  { sku: "SS-HM-001", name: "Cast iron potjie, 3L", category: "Home", price: 449, wasPrice: 549, description: "A durable three-legged cast iron potjie.", image: "/images/potjie.jpg", status: "Active" },
-  { sku: "SS-HM-002", name: "Braai tongs set", category: "Home", price: 129, wasPrice: null, description: "Long stainless steel braai tongs.", image: "/images/tongs.jpg", status: "Active" },
-  { sku: "SS-HM-003", name: "Cotton bath towels, 4", category: "Home", price: 299, wasPrice: null, description: "Four soft cotton bath towels.", image: "/images/towels.jpg", status: "Active" },
-  { sku: "SS-TC-001", name: "Wireless earbuds", category: "Tech", price: 599, wasPrice: 799, description: "Wireless earbuds with a charging case.", image: "/images/earbuds.jpg", status: "Active" },
-  { sku: "SS-TC-002", name: "Power bank, 20000mAh", category: "Tech", price: 399, wasPrice: null, description: "A high-capacity portable power bank.", image: "/images/powerbank.jpg", status: "Active" },
-  { sku: "SS-TC-003", name: "Rechargeable LED lantern", category: "Tech", price: 189, wasPrice: null, description: "A rechargeable lantern for camping.", image: "/images/lantern.jpg", status: "Active" },
-  { sku: "SS-FA-001", name: "Canvas tote bag", category: "Fashion", price: 99, wasPrice: null, description: "A sturdy everyday canvas tote.", image: "/images/tote.jpg", status: "Active" },
-  { sku: "SS-FA-002", name: "Running shoes", category: "Fashion", price: 799, wasPrice: 999, description: "Lightweight running shoes.", image: "/images/shoes.jpg", status: "Active" },
-  { sku: "SS-FA-003", name: "Lightweight rain jacket", category: "Fashion", price: 549, wasPrice: null, description: "A packable lightweight rain jacket.", image: "/images/jacket.jpg", status: "Active" }
+  { sku: "SS-GR-001", name: "Rooibos tea, 80 bags", category: "Pantry", subcategory: "Drinks", price: 39.99, wasPrice: null, description: "A smooth South African rooibos blend.", image: "https://images.unsplash.com/photo-1544787219-7f47ccb76574?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-002", name: "Biltong, 250g", category: "Pantry", subcategory: "Meat & protein", price: 89.99, wasPrice: 109.99, description: "Traditional savoury biltong.", image: "https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-003", name: "Free-range eggs, 18", category: "Pantry", subcategory: "Fresh & chilled", price: 64.99, wasPrice: null, description: "A tray of free-range eggs.", image: "https://images.unsplash.com/photo-1506976785307-8732e854ad03?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-004", name: "Cold-pressed olive oil, 500ml", category: "Pantry", subcategory: "Cooking & baking", price: 119.99, wasPrice: null, description: "A rich, cold-pressed olive oil for dressings and cooking.", image: "https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-005", name: "Macaroni, 500g", category: "Pantry", subcategory: "Cooking & baking", price: 24.99, wasPrice: null, description: "Everyday durum wheat macaroni, ready for family meals.", image: "https://images.unsplash.com/photo-1551183053-bf91a1d81141?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-006", name: "Crunchy peanut butter, 400g", category: "Pantry", subcategory: "Spreads & snacks", price: 49.99, wasPrice: null, description: "Creamy roasted peanut butter with a crunchy bite.", image: "https://images.unsplash.com/photo-1505576399274-565b52d4ac71?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-007", name: "Seasonal fruit selection, 1kg", category: "Pantry", subcategory: "Fresh produce", price: 59.99, wasPrice: null, description: "A colourful selection of fresh seasonal fruit.", image: "https://images.unsplash.com/photo-1610832958506-aa56368176cf?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-008", name: "Farmers market vegetables, 1kg", category: "Pantry", subcategory: "Fresh produce", price: 44.99, wasPrice: null, description: "A handy mix of crisp, locally sourced vegetables.", image: "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-GR-009", name: "Sourdough country loaf", category: "Pantry", subcategory: "Bakery", price: 42.99, wasPrice: null, description: "A slow-fermented crusty loaf, baked fresh daily.", image: "https://images.unsplash.com/photo-1585478259715-876acc5be8eb?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-001", name: "Cast iron potjie, 3L", category: "Home", subcategory: "Kitchen & cookware", price: 449, wasPrice: 549, description: "A durable three-legged cast iron potjie.", image: "https://images.unsplash.com/photo-1556911220-bff31c812dba?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-002", name: "Braai tongs set", category: "Home", subcategory: "Kitchen & cookware", price: 129, wasPrice: null, description: "Long stainless steel braai tongs.", image: "https://images.unsplash.com/photo-1529692236671-f1f6cf9683ba?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-003", name: "Cotton bath towels, 4", category: "Home", subcategory: "Bath & bedding", price: 299, wasPrice: null, description: "Four soft cotton bath towels.", image: "https://images.unsplash.com/photo-1620626011761-996317b8d101?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-004", name: "Glass food storage set, 3", category: "Home", subcategory: "Kitchen & cookware", price: 179, wasPrice: null, description: "Three reusable glass containers with secure lids.", image: "https://images.unsplash.com/photo-1603199506016-b9a594b593c0?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-005", name: "Stainless steel kettle, 1.7L", category: "Home", subcategory: "Kitchen & cookware", price: 499, wasPrice: null, description: "A quick-boil stainless steel kettle with automatic shut-off.", image: "https://images.unsplash.com/photo-1572119865084-43c285814d63?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-006", name: "Striped duvet cover set, queen", category: "Home", subcategory: "Bath & bedding", price: 599, wasPrice: 699, description: "A breathable cotton-blend duvet cover with two pillowcases.", image: "https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-007", name: "Woven storage basket set, 2", category: "Home", subcategory: "Storage & decor", price: 229, wasPrice: null, description: "Handwoven baskets to keep everyday essentials tidy.", image: "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-008", name: "Soft knit throw blanket", category: "Home", subcategory: "Bath & bedding", price: 349, wasPrice: null, description: "A cosy textured throw for the sofa or the end of the bed.", image: "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-HM-009", name: "Adjustable desk lamp", category: "Home", subcategory: "Storage & decor", price: 279, wasPrice: null, description: "A compact adjustable lamp for a bedside table or desk.", image: "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-001", name: "Wireless earbuds", category: "Tech", subcategory: "Audio", price: 599, wasPrice: 799, description: "Wireless earbuds with a charging case.", image: "https://images.unsplash.com/photo-1606220945770-b5b6c2c55bf1?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-002", name: "Power bank, 20000mAh", category: "Tech", subcategory: "Mobile accessories", price: 399, wasPrice: null, description: "A high-capacity portable power bank.", image: "https://images.unsplash.com/photo-1609592806596-b43bada2f9d5?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-003", name: "Rechargeable LED lantern", category: "Tech", subcategory: "Smart home & lighting", price: 189, wasPrice: null, description: "A rechargeable lantern for camping.", image: "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-004", name: "Portable Bluetooth speaker", category: "Tech", subcategory: "Audio", price: 449, wasPrice: null, description: "A compact wireless speaker with rich sound for home or travel.", image: "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-005", name: "USB-C wall charger, 30W", category: "Tech", subcategory: "Mobile accessories", price: 249, wasPrice: null, description: "A compact fast charger for phones, tablets and other USB-C devices.", image: "https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-006", name: "Wireless optical mouse", category: "Tech", subcategory: "Computers & accessories", price: 199, wasPrice: null, description: "A comfortable wireless mouse with a precise optical sensor.", image: "https://images.unsplash.com/photo-1527814050087-3793815479db?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-007", name: "Over-ear wireless headphones", category: "Tech", subcategory: "Audio", price: 899, wasPrice: null, description: "Cushioned over-ear headphones with clear sound for calls and music.", image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-008", name: "Bluetooth keyboard and mouse set", category: "Tech", subcategory: "Computers & accessories", price: 499, wasPrice: null, description: "A wireless keyboard and mouse combo for a tidy desk.", image: "https://images.unsplash.com/photo-1587829741301-dc798b83add3?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-TC-009", name: "Smart fitness watch", category: "Tech", subcategory: "Mobile accessories", price: 699, wasPrice: null, description: "A lightweight smart watch for activity and everyday notifications.", image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-001", name: "Canvas tote bag", category: "Fashion", subcategory: "Accessories", price: 99, wasPrice: null, description: "A sturdy everyday canvas tote.", image: "https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-002", name: "Running shoes", category: "Fashion", subcategory: "Shoes", price: 799, wasPrice: 999, description: "Lightweight running shoes.", image: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-003", name: "Lightweight rain jacket", category: "Fashion", subcategory: "Women", price: 549, wasPrice: null, description: "A packable lightweight rain jacket.", image: "https://images.unsplash.com/photo-1548126032-079a0fb0099d?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-004", name: "Everyday cotton T-shirt", category: "Fashion", subcategory: "Men", price: 179, wasPrice: null, description: "A soft, breathable cotton T-shirt for everyday wear.", image: "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-005", name: "Fleece pullover hoodie", category: "Fashion", subcategory: "Men", price: 449, wasPrice: null, description: "A cosy fleece-lined hoodie with a front pocket.", image: "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-006", name: "Everyday sandals", category: "Fashion", subcategory: "Shoes", price: 249, wasPrice: null, description: "Lightweight, comfortable sandals for warm days.", image: "https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-007", name: "Men's relaxed-fit linen shirt", category: "Fashion", subcategory: "Men", price: 329, wasPrice: null, description: "A breathable button-up linen-blend shirt for warm-weather days.", image: "https://images.unsplash.com/photo-1598033129183-c4f50c736f10?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-008", name: "Men's straight-leg chinos", category: "Fashion", subcategory: "Men", price: 399, wasPrice: null, description: "Versatile cotton-blend chinos with a comfortable straight fit.", image: "https://images.unsplash.com/photo-1473966968600-fa801b869a1a?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-009", name: "Women's floral midi dress", category: "Fashion", subcategory: "Women", price: 429, wasPrice: null, description: "A light, easy-fit floral dress for workdays and weekends.", image: "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-010", name: "Women's high-rise leggings", category: "Fashion", subcategory: "Women", price: 279, wasPrice: null, description: "Stretchy high-rise leggings for training or relaxed days.", image: "https://images.unsplash.com/photo-1506629905607-d9d0e6b1f5a7?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-011", name: "Kids' graphic cotton T-shirt", category: "Fashion", subcategory: "Children", price: 129, wasPrice: null, description: "A soft everyday T-shirt for kids, available in bright prints.", image: "https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-012", name: "Kids' denim joggers", category: "Fashion", subcategory: "Children", price: 229, wasPrice: null, description: "Easy-pull-on denim joggers designed for play and everyday comfort.", image: "https://images.unsplash.com/photo-1503919005314-30d93d07d823?auto=format&fit=crop&w=900&q=85", status: "Active" },
+  { sku: "SS-FA-013", name: "Kids' fleece zip hoodie", category: "Fashion", subcategory: "Children", price: 299, wasPrice: null, description: "A warm zip-through hoodie for school mornings and weekends.", image: "https://images.unsplash.com/photo-1760287363879-6012adab292c?auto=format&fit=crop&w=900&q=85", status: "Active" }
 ];
 
 let orders: StoredOrder[] = [
@@ -173,6 +206,8 @@ const customers: Customer[] = [
 const inventoryStore = new InventoryStore();
 products = inventoryStore.loadCatalogueProducts(products);
 orders = inventoryStore.initialize(products, orders) as StoredOrder[];
+
+const aiAgent = new AiSupportAgent(inventoryStore, products, orders);
 for (const order of orders) {
   if (order.customer_id === "CUST-GUEST" || order.customer_email === "guest@example.com") continue;
   if (!customers.some((customer) => customer.customer_id === order.customer_id || customer.email.toLowerCase() === order.customer_email.toLowerCase())) {
@@ -220,7 +255,8 @@ const ADMIN_PERMISSIONS = [
   "customers:view", "customers:manage",
   "support:view", "support:reply",
   "data_quality:view", "data_quality:manage",
-  "access:manage"
+  "access:manage",
+  "access:grant"
 ] as const;
 type AdminPermission = typeof ADMIN_PERMISSIONS[number];
 
@@ -239,7 +275,8 @@ const permissionLabels: Array<{ key: AdminPermission; label: string; description
   { key: "support:reply", label: "Support replies", description: "Reply to and resolve support conversations" },
   { key: "data_quality:view", label: "Data quality view", description: "View quarantined records" },
   { key: "data_quality:manage", label: "Data quality actions", description: "Accept, reject, and replay records" },
-  { key: "access:manage", label: "User administration", description: "Create users, set passwords, and grant permissions" }
+  { key: "access:manage", label: "User administration", description: "Create users, set passwords, and grant permissions" },
+  { key: "access:grant", label: "Permission granting", description: "Grant permissions to users without accessing other admin sections" }
 ];
 const BOOTSTRAP_ADMIN_EMAIL = "admin@shopsmart.co.za";
 const bootstrapAdmin = inventoryStore.getAdminUserByEmail(BOOTSTRAP_ADMIN_EMAIL);
@@ -318,13 +355,27 @@ function adminActor(request: Request) {
 const quarantine: QuarantineRecord[] = [
   { id: "Q-1001", source: "point-of-sale", failed_rule: "Currency code exists", severity: "Critical", root_cause: "Mapping gap", status: "Open" },
   { id: "Q-1002", source: "ecom.orders", failed_rule: "Order total is not null", severity: "Critical", root_cause: "Source defect", status: "Open" },
-  { id: "Q-1003", source: "ecom.clickstream", failed_rule: "Quantity in valid range", severity: "Critical", root_cause: "Rule defect", status: "Open" }
+  { id: "Q-1003", source: "ecom.clickstream", failed_rule: "Quantity in valid range", severity: "Critical", root_cause: "Rule defect", status: "Open" },
+  { id: "Q-1004", source: "supplier-catalogue-feed", failed_rule: "GTIN check digit invalid", severity: "Warning", root_cause: "Source defect", status: "Open" },
+  { id: "Q-1005", source: "pos-integration", failed_rule: "Duplicate order reference", severity: "Critical", root_cause: "Mapping gap", status: "Open" },
+  { id: "Q-1006", source: "customer-registration", failed_rule: "Email domain not allowed", severity: "Warning", root_cause: "Rule defect", status: "Open" },
+  { id: "Q-1007", source: "supplier-catalogue-feed", failed_rule: "Price below cost threshold", severity: "Warning", root_cause: "Source defect", status: "Open" }
 ];
 
 const app = express();
 app.use(cors());
 app.use(express.urlencoded({ extended: false, limit: "16kb" }));
 app.use(express.json({ limit: "1mb" }));
+
+const workspaceRoot = [
+  resolve(process.cwd()),
+  resolve(process.cwd(), "../.."),
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../..")
+].find((candidate) => existsSync(resolve(candidate, "apps/storefront/public")));
+const productImageDirectory = process.env.SHOPSMART_PRODUCT_IMAGE_DIR
+  ? resolve(process.env.SHOPSMART_PRODUCT_IMAGE_DIR)
+  : resolve(workspaceRoot ?? process.cwd(), "apps/storefront/public/uploads");
+app.use("/api/product-images", express.static(productImageDirectory, { index: false, maxAge: "1d" }));
 
 function payFastSettings() {
   const merchantId = process.env.PAYFAST_MERCHANT_ID?.trim();
@@ -660,6 +711,16 @@ app.post("/api/support/conversations/:conversationId/messages", limitSupportMess
     `A customer replied to a support conversation.\n\nName: ${conversation.customer_name}\nEmail: ${conversation.customer_email}\nConversation: ${conversation.conversation_id}\n\n${messageBody}`,
     `${conversation.conversation_id}/${message.message_id}`
   );
+
+  // Trigger AI response (fire-and-forget)
+  void aiAgent.processMessage(conversation.conversation_id, messageBody, conversation.customer_name)
+    .then((aiMessage) => {
+      if (aiMessage) {
+        console.log(`AI responded to conversation ${conversation.conversation_id}`);
+      }
+    })
+    .catch((err) => console.error("AI agent error:", err));
+
   response.status(201).json({ message, staff_notification: notification.status });
 });
 
@@ -1061,6 +1122,53 @@ app.get("/api/admin/inventory/movements", requireAdmin, requirePermission("inven
   response.json(inventoryStore.listMovements(sku, locationId));
 });
 
+app.get("/api/admin/inventory/supplier-exceptions", requireAdmin, requirePermission("inventory:view"), (_request, response) => {
+  response.json({
+    configured: Boolean(process.env.SHOPSMART_SUPPLIER_WEBHOOK_TOKEN),
+    endpoint: "/api/integrations/suppliers/deliveries",
+    exceptions: inventoryStore.listSupplierReceiptExceptions()
+  });
+});
+
+app.get("/api/admin/ai-agent", requireAdmin, requirePermission("support:view"), (_request, response) => {
+  response.json(inventoryStore.getAiAgentConfig());
+});
+
+app.patch("/api/admin/ai-agent", requireAdmin, requirePermission("support:reply"), (request, response) => {
+  const body = request.body as Partial<{ enabled: boolean; model: string; system_prompt: string; escalation_threshold: number }>;
+  const allowedKeys = ["enabled", "model", "system_prompt", "escalation_threshold"] as const;
+  const patch: Partial<{ enabled: boolean; model: string; system_prompt: string; escalation_threshold: number }> = {};
+  for (const key of allowedKeys) {
+    if (body[key] !== undefined) (patch as Record<string, unknown>)[key] = body[key];
+  }
+  if (patch.escalation_threshold !== undefined && (typeof patch.escalation_threshold !== "number" || patch.escalation_threshold < 0 || patch.escalation_threshold > 1)) {
+    response.status(400).json({ error: "escalation_threshold must be between 0 and 1" });
+    return;
+  }
+  response.json(inventoryStore.updateAiAgentConfig(patch));
+});
+
+app.post("/api/admin/ai-agent/test", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  const body = request.body as { message?: string };
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message) {
+    response.status(400).json({ error: "Message is required" });
+    return;
+  }
+  const config = inventoryStore.getAiAgentConfig();
+  if (!config.enabled) {
+    response.json({ response: "AI agent is currently disabled." });
+    return;
+  }
+  const testConversationId = `test-${createHash("sha256").update(`${Date.now()}-${Math.random()}`).digest("hex").slice(0, 16)}`;
+  const aiMessage = await aiAgent.processMessage(testConversationId, message, "Test User");
+  if (aiMessage) {
+    response.json({ response: aiMessage.body });
+  } else {
+    response.json({ response: "AI agent did not generate a response." });
+  }
+});
+
 function inventoryProduct(sku: unknown): Product {
   if (typeof sku !== "string" || !sku.trim()) throw new InventoryError("SKU is required");
   const product = products.find((item) => item.sku === sku.trim().toUpperCase());
@@ -1083,6 +1191,123 @@ function inventoryInteger(value: unknown, field: string, allowZero = false): num
   }
   return number;
 }
+
+app.post("/api/integrations/suppliers/deliveries", (request, response) => {
+  const configuredToken = process.env.SHOPSMART_SUPPLIER_WEBHOOK_TOKEN ?? "";
+  if (!configuredToken) {
+    response.status(503).json({ error: "Supplier delivery integration is not configured" });
+    return;
+  }
+  const authorization = request.header("authorization") ?? "";
+  const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const expectedDigest = createHash("sha256").update(configuredToken).digest();
+  const suppliedDigest = createHash("sha256").update(suppliedToken).digest();
+  if (!suppliedToken || !timingSafeEqual(expectedDigest, suppliedDigest)) {
+    response.status(401).json({ error: "Supplier integration credentials are invalid" });
+    return;
+  }
+
+  const body = request.body as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    response.status(400).json({ error: "A JSON delivery object is required" });
+    return;
+  }
+  const supplierId = typeof body.supplier_id === "string" ? body.supplier_id.trim() : "";
+  const deliveryId = typeof body.delivery_id === "string" ? body.delivery_id.trim() : "";
+  if (!supplierId || supplierId.length > 100 || !deliveryId || deliveryId.length > 100) {
+    response.status(400).json({ error: "supplier_id and delivery_id are required (maximum 100 characters each)" });
+    return;
+  }
+  const fail = (message: string) => {
+    inventoryStore.recordSupplierReceiptException(supplierId, deliveryId, body, message);
+    response.status(422).json({ error: message, supplier_id: supplierId, delivery_id: deliveryId });
+  };
+  const previous = inventoryStore.getSupplierReceipt(supplierId, deliveryId);
+  if (previous?.status === "received") {
+    response.json({ status: "received", duplicate: true, supplier_id: supplierId, delivery_id: deliveryId });
+    return;
+  }
+
+  const lines = body.lines;
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200) {
+    fail("lines must contain between 1 and 200 delivered products");
+    return;
+  }
+  const requestedLocation = typeof body.location_id === "string" ? body.location_id.trim()
+    : typeof body.location_code === "string" ? body.location_code.trim() : "";
+  const location = inventoryStore.listLocations().find((item) => item.location_id === requestedLocation || item.code === requestedLocation);
+  if (!location) {
+    fail("location_id or location_code must identify an active ShopSmart stock location");
+    return;
+  }
+
+  const receiptLines: Array<{ sku: string; quantity: number; lot_code?: string; expiry_date?: string }> = [];
+  for (const rawLine of lines) {
+    if (!rawLine || typeof rawLine !== "object" || Array.isArray(rawLine)) {
+      fail("Each delivery line must be an object");
+      return;
+    }
+    const line = rawLine as Record<string, unknown>;
+    const identifiers = [line.sku, line.gtin, line.product_code, line.identifier]
+      .filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
+      .map((value) => value.trim());
+    if (identifiers.length === 0) {
+      fail("Each delivery line needs a ShopSmart SKU or GTIN");
+      return;
+    }
+    const product = identifiers.map((identifier) => {
+      const normalizedIdentifier = identifier.toUpperCase();
+      return products.find((item) => item.sku.toUpperCase() === normalizedIdentifier
+        || (item.gtin && item.gtin === normalizedIdentifier));
+    }).find((item) => item !== undefined);
+    const identifier = identifiers[0];
+    if (!product) {
+      fail(`No catalogue product matches supplier product code ${identifier}`);
+      return;
+    }
+    const quantity = Number(line.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1_000_000) {
+      fail(`Quantity for ${identifier} must be a positive whole number`);
+      return;
+    }
+    const lotCode = typeof line.lot_code === "string" ? line.lot_code.trim() : "";
+    if (line.expiry_date !== undefined && typeof line.expiry_date !== "string") {
+      fail(`Expiry date for ${identifier} must be text in YYYY-MM-DD format`);
+      return;
+    }
+    const expiryDate = typeof line.expiry_date === "string" ? line.expiry_date.trim() : "";
+    if (line.lot_code !== undefined && (typeof line.lot_code !== "string" || lotCode.length > 120)) {
+      fail(`Lot code for ${identifier} must be text up to 120 characters`);
+      return;
+    }
+    if (expiryDate) {
+      const expiryTimestamp = Date.parse(`${expiryDate}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) || Number.isNaN(expiryTimestamp)
+        || new Date(expiryTimestamp).toISOString().slice(0, 10) !== expiryDate) {
+        fail(`Expiry date for ${identifier} must use YYYY-MM-DD`);
+        return;
+      }
+      if (!lotCode) {
+        fail(`A lot_code is required for ${identifier} when an expiry_date is supplied`);
+        return;
+      }
+    }
+    receiptLines.push({ sku: product.sku, quantity, lot_code: lotCode || undefined, expiry_date: expiryDate || undefined });
+  }
+
+  const result = inventoryStore.receiveSupplierDelivery({
+    supplier_id: supplierId,
+    delivery_id: deliveryId,
+    purchase_order: typeof body.purchase_order === "string" ? body.purchase_order.trim().slice(0, 100) : undefined,
+    location_id: location.location_id,
+    payload: body,
+    lines: receiptLines
+  });
+  response.status(result.duplicate ? 200 : 201).json({
+    status: "received", duplicate: result.duplicate, supplier_id: supplierId,
+    delivery_id: deliveryId, lines_received: result.duplicate ? 0 : receiptLines.length
+  });
+});
 
 app.post("/api/admin/inventory/receive", requireAdmin, requirePermission("inventory:manage"), (request, response) => {
   const body = request.body as Record<string, unknown>;
@@ -1265,6 +1490,52 @@ function normalizePermissions(value: unknown): AdminPermission[] {
   return [...new Set(value as AdminPermission[])];
 }
 
+const ROLE_PERMISSIONS: Record<string, AdminPermission[]> = {
+  "System Administrator": [
+    "dashboard:view", "performance:view",
+    "catalogue:view", "catalogue:manage",
+    "inventory:view", "inventory:manage",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage",
+    "support:view", "support:reply",
+    "data_quality:view", "data_quality:manage",
+    "access:manage", "access:grant"
+  ],
+  "Operations Manager": [
+    "dashboard:view", "performance:view",
+    "catalogue:view", "catalogue:manage",
+    "inventory:view", "inventory:manage",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage",
+    "support:view", "support:reply"
+  ],
+  "Inventory Manager": [
+    "dashboard:view",
+    "inventory:view", "inventory:manage",
+    "orders:view"
+  ],
+  "Catalogue Manager": [
+    "dashboard:view",
+    "catalogue:view", "catalogue:manage"
+  ],
+  "Order Manager": [
+    "dashboard:view",
+    "orders:view", "orders:manage",
+    "customers:view", "customers:manage"
+  ],
+  "Support Agent": [
+    "dashboard:view",
+    "support:view", "support:reply"
+  ],
+  "Data Quality Analyst": [
+    "dashboard:view",
+    "data_quality:view", "data_quality:manage"
+  ],
+  "Viewer": [
+    "dashboard:view"
+  ]
+};
+
 function passwordInputs(value: unknown) {
   if (typeof value !== "string" || value.length < 12) {
     throw new InventoryError("Passwords must contain at least 12 characters");
@@ -1305,16 +1576,20 @@ app.post("/api/admin/change-password", requireAdmin, (request, response) => {
   response.json({ message: "Password changed successfully" });
 });
 
-app.get("/api/admin/permissions", requireAdmin, requirePermission("access:manage"), (_request, response) => {
+app.get("/api/admin/permissions", requireAdmin, requireAnyPermission("access:manage", "access:grant"), (_request, response) => {
   response.json(permissionLabels);
 });
 
-app.get("/api/admin/users", requireAdmin, requirePermission("access:manage"), (_request, response) => {
+app.get("/api/admin/roles", requireAdmin, requirePermission("access:manage"), (_request, response) => {
+  response.json(Object.keys(ROLE_PERMISSIONS));
+});
+
+app.get("/api/admin/users", requireAdmin, requireAnyPermission("access:manage", "access:grant"), (_request, response) => {
   response.json(inventoryStore.listAdminUsers().map(publicAdminUser));
 });
 
 app.post("/api/admin/users", requireAdmin, requirePermission("access:manage"), (request, response) => {
-  const body = request.body as { name?: unknown; email?: unknown; password?: unknown; permissions?: unknown };
+  const body = request.body as { name?: unknown; email?: unknown; password?: unknown; permissions?: unknown; role?: unknown };
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   if (!name || name.length > 100 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -1322,12 +1597,18 @@ app.post("/api/admin/users", requireAdmin, requirePermission("access:manage"), (
   }
   if (inventoryStore.getAdminUserByEmail(email)) throw new InventoryError("A user with this email already exists", 409);
   const password = passwordInputs(body.password);
+  let permissions: AdminPermission[] = [];
+  if (typeof body.role === "string" && ROLE_PERMISSIONS[body.role]) {
+    permissions = ROLE_PERMISSIONS[body.role];
+  } else if (body.permissions !== undefined) {
+    permissions = normalizePermissions(body.permissions);
+  }
   const userId = randomUUID();
-  inventoryStore.createAdminUser({ user_id: userId, name, email, ...password, permissions: normalizePermissions(body.permissions) });
+  inventoryStore.createAdminUser({ user_id: userId, name, email, ...password, permissions });
   response.status(201).json(publicAdminUser(inventoryStore.getAdminUserById(userId)!));
 });
 
-app.patch("/api/admin/users/:userId", requireAdmin, requirePermission("access:manage"), (request, response) => {
+app.patch("/api/admin/users/:userId", requireAdmin, requireAnyPermission("access:manage", "access:grant"), (request, response) => {
   const target = inventoryStore.getAdminUserById(request.params.userId);
   if (!target) {
     response.status(404).json({ error: "User not found" });
@@ -1347,6 +1628,37 @@ app.patch("/api/admin/users/:userId", requireAdmin, requirePermission("access:ma
   if (body.password !== undefined) Object.assign(patch, passwordInputs(body.password));
 
   const actor = adminUserForRequest(request);
+  const isGrantor = actor?.permissions.includes("access:grant") && !actor?.permissions.includes("access:manage");
+
+  // access:grant users can ONLY modify permissions field, not name/active/password
+  if (isGrantor) {
+    const requestedFields = Object.keys(body);
+    const allowedFields = ["permissions"];
+    const hasDisallowedFields = requestedFields.some(f => !allowedFields.includes(f));
+    if (hasDisallowedFields) {
+      response.status(403).json({ error: "Permission grantors can only modify permissions" });
+      return;
+    }
+    // Cannot modify own permissions
+    if (actor?.user_id === target.user_id) {
+      response.status(403).json({ error: "Cannot modify your own permissions" });
+      return;
+    }
+    // Cannot modify Master Administrator (any user with access:manage)
+    if (target.permissions.includes("access:manage")) {
+      response.status(403).json({ error: "Cannot modify Master Administrator permissions" });
+      return;
+    }
+    // Cannot grant access:manage or access:grant
+    if (patch.permissions) {
+      const elevated = patch.permissions.filter(p => p === "access:manage" || p === "access:grant");
+      if (elevated.length > 0) {
+        response.status(403).json({ error: "Cannot grant administrative permissions" });
+        return;
+      }
+    }
+  }
+
   const changesOwnPermissions = Boolean(patch.permissions && (
     patch.permissions.length !== target.permissions.length
     || patch.permissions.some((permission) => !target.permissions.includes(permission))
@@ -1763,19 +2075,46 @@ function normalizeGtin(value: unknown, currentSku: string) {
   return gtin;
 }
 
+app.post("/api/admin/products/images", requireAdmin, requirePermission("catalogue:manage"), express.raw({ type: "image/*", limit: "5mb" }), async (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    response.status(400).json({ error: "Choose a PNG, JPEG, or WebP image to upload" });
+    return;
+  }
+  const contentType = request.header("content-type")?.split(";")[0].trim().toLowerCase();
+  const bytes = request.body as Buffer;
+  const isJpeg = contentType === "image/jpeg" && bytes.length >= 3
+    && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isPng = contentType === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isWebp = contentType === "image/webp" && bytes.length >= 12
+    && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+  if (!isJpeg && !isPng && !isWebp) {
+    response.status(415).json({ error: "Only valid PNG, JPEG, and WebP image files are supported" });
+    return;
+  }
+  const extension = isJpeg ? "jpg" : isPng ? "png" : "webp";
+  const filename = `product-${randomUUID()}.${extension}`;
+  await mkdir(productImageDirectory, { recursive: true });
+  await writeFile(resolve(productImageDirectory, filename), bytes, { flag: "wx" });
+  response.status(201).json({ image_url: `/api/product-images/${filename}` });
+});
+
 app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue:manage"), (request, response) => {
   const product = products.find((item) => item.sku === request.params.sku);
   if (!product) {
     response.status(404).json({ error: "Product not found" });
     return;
   }
-  const body = request.body as Partial<Pick<Product, "name" | "price" | "wasPrice" | "status" | "gtin">>;
+  const body = request.body as Partial<Pick<Product, "name" | "image" | "price" | "wasPrice" | "status" | "gtin">>;
   if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120)) {
     response.status(400).json({ error: "Product name must be between 1 and 120 characters." });
     return;
   }
   if (body.price !== undefined && (typeof body.price !== "number" || !Number.isFinite(body.price) || body.price < 0 || body.price > 1_000_000)) {
     response.status(400).json({ error: "Enter a valid price from R0.00 to R1,000,000.00." });
+    return;
+  }
+  if (body.image !== undefined && (typeof body.image !== "string" || !body.image.trim() || body.image.trim().length > 1000)) {
+    response.status(400).json({ error: "Product image path must be between 1 and 1,000 characters." });
     return;
   }
   if (body.wasPrice !== undefined && body.wasPrice !== null
@@ -1791,6 +2130,7 @@ app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue
   const updatedProduct: Product = {
     ...product,
     ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+    ...(body.image !== undefined ? { image: body.image.trim() } : {}),
     ...(body.price !== undefined ? { price: roundMoney(body.price) } : {}),
     ...(body.wasPrice !== undefined ? { wasPrice: body.wasPrice === null ? null : roundMoney(body.wasPrice) } : {}),
     ...(gtin !== undefined ? { gtin } : {}),
@@ -1829,6 +2169,7 @@ app.post("/api/admin/products", requireAdmin, requirePermission("catalogue:manag
     sku,
     name,
     category: body.category,
+    subcategory: body.subcategory?.trim() || "General",
     price: roundMoney(body.price),
     wasPrice: body.wasPrice == null ? null : roundMoney(body.wasPrice),
     description: body.description?.trim() || "New ShopSmart product",
@@ -1872,7 +2213,9 @@ app.use((_request, response) => {
 
 app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
   const message = error instanceof Error ? error.message : "Unexpected server error";
-  const statusCode = error instanceof InventoryError ? error.statusCode : 400;
+  const parserStatus = error && typeof error === "object" && "status" in error && typeof error.status === "number"
+    ? error.status : undefined;
+  const statusCode = error instanceof InventoryError ? error.statusCode : parserStatus ?? 400;
   response.status(statusCode).json({ error: message });
 });
 

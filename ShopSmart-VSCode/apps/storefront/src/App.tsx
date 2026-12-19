@@ -7,6 +7,7 @@ interface Product {
   sku: string;
   name: string;
   category: Exclude<Category, "All">;
+  subcategory?: string;
   price: number;
   wasPrice: number | null;
   description: string;
@@ -122,6 +123,7 @@ function southAfricanTime() {
 function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [category, setCategory] = useState<Category>("All");
+  const [subcategory, setSubcategory] = useState<string>("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -263,9 +265,17 @@ function App() {
     emit("page_view", { page: "/" }, "ecom.clickstream");
   }, []);
 
-  const visibleProducts = useMemo(
+  const categoryProducts = useMemo(
     () => category === "All" ? products : products.filter((product) => product.category === category),
     [category, products]
+  );
+  const availableSubcategories = useMemo(
+    () => [...new Set(categoryProducts.map((product) => product.subcategory).filter((item): item is string => Boolean(item)))].sort(),
+    [categoryProducts]
+  );
+  const visibleProducts = useMemo(
+    () => subcategory ? categoryProducts.filter((product) => product.subcategory === subcategory) : categoryProducts,
+    [categoryProducts, subcategory]
   );
 
   const productMap = useMemo(
@@ -294,6 +304,7 @@ function App() {
 
   const selectCategory = (nextCategory: Category) => {
     setCategory(nextCategory);
+    setSubcategory("");
     emit("filter_applied", { category: nextCategory }, "ecom.clickstream");
   };
 
@@ -505,10 +516,10 @@ function App() {
           </div>
           <div className="category-grid">
             {([
-              { name: "Pantry", image: "/images/tea.jpg", text: "Daily staples and South African favourites" },
-              { name: "Home", image: "/images/potjie.jpg", text: "Practical pieces for everyday living" },
-              { name: "Tech", image: "/images/earbuds.jpg", text: "Useful devices for work, travel and home" },
-              { name: "Fashion", image: "/images/shoes.jpg", text: "Comfortable everyday style" }
+              { name: "Pantry", image: "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1000&q=85", text: "Fresh produce, bakery, drinks and everyday staples" },
+              { name: "Home", image: "https://images.unsplash.com/photo-1556911220-bff31c812dba?auto=format&fit=crop&w=1000&q=85", text: "Kitchenware, soft furnishings and home accents" },
+              { name: "Tech", image: "https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=1000&q=85", text: "Audio, mobile accessories and desk essentials" },
+              { name: "Fashion", image: "https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=1000&q=85", text: "Everyday clothes and shoes for men, women and kids" }
             ] as const).map((categoryCard) => (
               <button className="category-card" key={categoryCard.name} onClick={() => browseCategory(categoryCard.name)}>
                 <img src={categoryCard.image} alt="" loading="lazy" />
@@ -545,12 +556,16 @@ function App() {
           {apiError && <p role="alert" className="error">{apiError}</p>}
           {catalogueNotice && <p role="status" className="catalogue-live-notice">{catalogueNotice}<button type="button" onClick={() => setCatalogueNotice("")}>Dismiss</button></p>}
           {inventoryNotice && <p role="status" className="error">{inventoryNotice}</p>}
+          {category !== "All" && availableSubcategories.length > 0 && <div className="subcategory-filters" aria-label={`${category} subcategories`}>
+            <button className={!subcategory ? "active" : ""} onClick={() => setSubcategory("")}>All {category}</button>
+            {availableSubcategories.map((item) => <button className={subcategory === item ? "active" : ""} key={item} onClick={() => setSubcategory(item)}>{item}</button>)}
+          </div>}
           <div className="product-grid">
             {visibleProducts.map((product) => (
               <article className="product-card" key={product.sku}>
                 <button className="tile" onClick={() => openQuickView(product)} aria-label={`View ${product.name}`}>
                   <img src={product.image} alt={product.name} loading="lazy" />
-                  <span className="photo-label">{product.category}</span>
+                  <span className="photo-label">{product.subcategory || product.category}</span>
                 </button>
                 <div className="product-info">
                   <button className="name-button" onClick={() => openQuickView(product)}>{product.name}</button>

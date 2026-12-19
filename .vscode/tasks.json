@@ -11,11 +11,18 @@
       },
       "isBackground": true,
       "problemMatcher": {
-        "pattern": [{ "regexp": ".*" }],
+        "owner": "external",
+        "pattern": [{
+          "regexp": "^__NO_MATCH__:(.*):(.*):(.*)$",
+          "kind": "location",
+          "file": 1,
+          "location": 2,
+          "message": 3
+        }],
         "background": {
           "activeOnStart": true,
           "beginsPattern": ".*",
-          "endsPattern": ".*Local:.*http://localhost:5183/.*"
+          "endsPattern": ".*Local:\\s+http://localhost:5183/.*"
         }
       }
     }

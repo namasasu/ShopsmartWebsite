@@ -59,6 +59,51 @@ export interface InventoryOrder {
   created_at: string;
 }
 
+export interface Product {
+  sku: string;
+  name: string;
+  category: string;
+  subcategory?: string;
+  price: number;
+  wasPrice: number | null;
+  description: string;
+  image: string;
+  status: "Active" | "Hidden";
+  gtin?: string | null;
+}
+
+export interface StoredOrder {
+  order_id: string;
+  lines: Array<{ sku: string; quantity: number; unit_price: number }>;
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  vat_included: number;
+  currency: "ZAR";
+  delivery_method: "standard" | "collect";
+  province: string;
+  phone_country_code: string;
+  phone_number: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  postal_code: string;
+  consent_marketing: boolean;
+  consent_profiling: boolean;
+  customer_id: string;
+  customer_name: string;
+  customer_email: string;
+  delivery_due_date?: string;
+  collected_by?: string;
+  status: string;
+  payment_status?: string;
+  payment_expires_at?: string;
+  payment_status_token_hash?: string;
+  payfast_payment_id?: string;
+  status_history: Array<{ status: string; changed_at: string }>;
+  created_at: string;
+}
+
 export interface AdminUserRecord {
   user_id: string;
   email: string;
@@ -102,11 +147,26 @@ export interface SupportConversationRecord {
 export interface SupportMessageRecord {
   message_id: string;
   conversation_id: string;
-  sender_type: "customer" | "admin";
+  sender_type: "customer" | "admin" | "ai";
   sender_id: string | null;
   sender_name: string;
   body: string;
   created_at: string;
+}
+
+export interface AiAgentConfig {
+  enabled: boolean;
+  model: string;
+  system_prompt: string;
+  escalation_threshold: number;
+  updated_at: string;
+}
+
+export interface AiConversationState {
+  conversation_id: string;
+  status: "active" | "escalated" | "closed";
+  last_ai_response_at: string | null;
+  context_summary: string | null;
 }
 
 export class InventoryError extends Error {
@@ -174,6 +234,16 @@ export class InventoryStore {
         reference_id TEXT,
         actor TEXT NOT NULL,
         created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS supplier_receipts (
+        supplier_id TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('received', 'exception')),
+        payload TEXT NOT NULL,
+        message TEXT,
+        received_at TEXT NOT NULL,
+        processed_at TEXT,
+        PRIMARY KEY (supplier_id, delivery_id)
       );
       CREATE INDEX IF NOT EXISTS inventory_movements_sku_location_time
         ON inventory_movements(sku, location_id, created_at DESC);
@@ -245,6 +315,20 @@ export class InventoryStore {
       );
       CREATE INDEX IF NOT EXISTS support_messages_conversation_time
         ON support_messages(conversation_id, created_at);
+      CREATE TABLE IF NOT EXISTS ai_agent_config (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL DEFAULT 1,
+        model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+        system_prompt TEXT NOT NULL,
+        escalation_threshold REAL DEFAULT 0.7,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS ai_conversation_state (
+        conversation_id TEXT PRIMARY KEY REFERENCES support_conversations(conversation_id),
+        status TEXT NOT NULL DEFAULT 'active',
+        last_ai_response_at TEXT,
+        context_summary TEXT
+      );
     `);
     const customerAccountColumns = this.database.prepare("PRAGMA table_info(customer_accounts)").all() as Array<{ name: string }>;
     for (const [columnName, declaration] of [
@@ -296,6 +380,28 @@ export class InventoryStore {
       });
     }
 
+    // Catalogue entries added after the first API start need an opening balance too.
+    // Seed only SKUs with no ledger history so real receipts and adjustments stay intact.
+    this.transaction(() => {
+      for (const product of products) {
+        const hasLedger = this.database.prepare("SELECT 1 FROM inventory_movements WHERE sku = ? LIMIT 1").get(product.sku);
+        if (hasLedger) continue;
+        this.insertMovement({
+          sku: product.sku,
+          location_id: this.locationId,
+          movement_type: "opening_balance",
+          on_hand_delta: 10,
+          reserved_delta: 0,
+          lot_code: null,
+          expiry_date: null,
+          reason: "Initial demo balance; verify with a physical stock count",
+          reference_type: "opening_balance",
+          reference_id: `SHOPSMART-DEMO-${product.sku}`,
+          actor: "system"
+        });
+      }
+    });
+
     const storedOrderCount = Number((this.database.prepare("SELECT COUNT(*) AS count FROM stored_orders").get() as { count: number }).count);
     if (storedOrderCount === 0) {
       this.transaction(() => {
@@ -321,8 +427,20 @@ export class InventoryStore {
     this.transaction(() => {
       for (const product of seedProducts) insertSeed.run(product.sku, JSON.stringify(product), now);
     });
-    return this.database.prepare("SELECT payload FROM catalogue_products ORDER BY rowid")
+    const products = this.database.prepare("SELECT payload FROM catalogue_products ORDER BY rowid")
       .all().map((row) => JSON.parse(String((row as { payload: string }).payload)) as T);
+    const seedBySku = new Map(seedProducts.map((product) => [product.sku, product]));
+    for (let index = 0; index < products.length; index += 1) {
+      const saved = products[index] as T & { subcategory?: string; image?: string };
+      const seed = seedBySku.get(saved.sku) as (T & { subcategory?: string; image?: string }) | undefined;
+      if (seed && (!saved.subcategory || saved.image?.startsWith("/images/"))) {
+        const upgraded = { ...saved, subcategory: saved.subcategory || seed.subcategory, image: saved.image?.startsWith("/images/") ? seed.image : saved.image };
+        this.saveCatalogueProduct(upgraded);
+        products[index] = upgraded;
+      }
+    }
+    for (const product of products) this.registerProduct(product.sku);
+    return products;
   }
 
   saveCatalogueProduct<T extends { sku: string }>(product: T) {
@@ -519,6 +637,79 @@ export class InventoryStore {
     `).all(conversationId).map((row) => this.mapSupportMessage(row as Record<string, unknown>));
   }
 
+  // AI Agent methods
+  getAiAgentConfig(): AiAgentConfig {
+    const row = this.database.prepare("SELECT * FROM ai_agent_config WHERE id = 1").get() as Record<string, unknown> | undefined;
+    if (row) {
+      return {
+        enabled: Number(row.enabled) === 1,
+        model: String(row.model),
+        system_prompt: String(row.system_prompt),
+        escalation_threshold: Number(row.escalation_threshold),
+        updated_at: String(row.updated_at)
+      };
+    }
+    const defaultPrompt = `You are ShopSmart's AI support assistant. Help customers with orders, products, delivery, returns, and account questions.
+Use the tools available to look up orders, search products, and check policies.
+Be concise, friendly, and professional. If you cannot help, escalate to a human agent.`;
+    const now = new Date().toISOString();
+    this.database.prepare(`
+      INSERT OR IGNORE INTO ai_agent_config(id, enabled, model, system_prompt, escalation_threshold, updated_at)
+      VALUES (1, 1, 'gpt-4o-mini', ?, 0.7, ?)
+    `).run(defaultPrompt, now);
+    return { enabled: true, model: 'gpt-4o-mini', system_prompt: defaultPrompt, escalation_threshold: 0.7, updated_at: now };
+  }
+
+  updateAiAgentConfig(patch: Partial<Pick<AiAgentConfig, "enabled" | "model" | "system_prompt" | "escalation_threshold">>) {
+    const current = this.getAiAgentConfig();
+    const updated = { ...current, ...patch, updated_at: new Date().toISOString() };
+    this.database.prepare(`
+      UPDATE ai_agent_config SET enabled = ?, model = ?, system_prompt = ?, escalation_threshold = ?, updated_at = ? WHERE id = 1
+    `).run(updated.enabled ? 1 : 0, updated.model, updated.system_prompt, updated.escalation_threshold, updated.updated_at);
+    return this.getAiAgentConfig();
+  }
+
+  getAiConversationState(conversationId: string): AiConversationState {
+    const row = this.database.prepare("SELECT * FROM ai_conversation_state WHERE conversation_id = ?").get(conversationId) as Record<string, unknown> | undefined;
+    if (row) {
+      return {
+        conversation_id: String(row.conversation_id),
+        status: String(row.status) as AiConversationState["status"],
+        last_ai_response_at: row.last_ai_response_at ? String(row.last_ai_response_at) : null,
+        context_summary: row.context_summary ? String(row.context_summary) : null
+      };
+    }
+    const conversationExists = this.database.prepare("SELECT 1 FROM support_conversations WHERE conversation_id = ?").get(conversationId);
+    if (!conversationExists) {
+      return {
+        conversation_id: conversationId,
+        status: "active",
+        last_ai_response_at: null,
+        context_summary: null
+      };
+    }
+    const defaultState: AiConversationState = {
+      conversation_id: conversationId,
+      status: "active",
+      last_ai_response_at: null,
+      context_summary: null
+    };
+    this.database.prepare(`
+      INSERT OR IGNORE INTO ai_conversation_state(conversation_id, status, last_ai_response_at, context_summary)
+      VALUES (?, 'active', NULL, NULL)
+    `).run(conversationId);
+    return defaultState;
+  }
+
+  updateAiConversationState(conversationId: string, patch: Partial<Pick<AiConversationState, "status" | "last_ai_response_at" | "context_summary">>) {
+    const current = this.getAiConversationState(conversationId);
+    const updated = { ...current, ...patch };
+    this.database.prepare(`
+      UPDATE ai_conversation_state SET status = ?, last_ai_response_at = ?, context_summary = ? WHERE conversation_id = ?
+    `).run(updated.status, updated.last_ai_response_at, updated.context_summary, conversationId);
+    return this.getAiConversationState(conversationId);
+  }
+
   addSupportMessage(message: SupportMessageRecord, assignedAdminId?: string) {
     this.transaction(() => {
       this.database.prepare(`
@@ -624,6 +815,76 @@ export class InventoryStore {
       expiry_date: input.expiry_date ?? null, reason: input.reason,
       reference_type: input.reference_id ? "supplier_receipt" : "manual_receipt",
       reference_id: input.reference_id ?? null, actor
+    });
+  }
+
+  receiveSupplierDelivery(input: {
+    supplier_id: string;
+    delivery_id: string;
+    purchase_order?: string;
+    location_id: string;
+    payload: unknown;
+    lines: Array<{ sku: string; quantity: number; lot_code?: string; expiry_date?: string }>;
+  }) {
+    return this.transaction(() => {
+      const existing = this.database.prepare(`
+        SELECT status FROM supplier_receipts WHERE supplier_id = ? AND delivery_id = ?
+      `).get(input.supplier_id, input.delivery_id) as { status: string } | undefined;
+      if (existing?.status === "received") return { duplicate: true };
+      this.assertLocation(input.location_id);
+      const now = new Date().toISOString();
+      this.database.prepare(`
+        INSERT INTO supplier_receipts(supplier_id, delivery_id, status, payload, message, received_at, processed_at)
+        VALUES (?, ?, 'received', ?, NULL, ?, ?)
+        ON CONFLICT(supplier_id, delivery_id) DO UPDATE SET
+          status = 'received', payload = excluded.payload, message = NULL,
+          received_at = excluded.received_at, processed_at = excluded.processed_at
+      `).run(input.supplier_id, input.delivery_id, JSON.stringify(input.payload), now, now);
+      const referenceId = `${input.supplier_id}/${input.delivery_id}`;
+      for (const line of input.lines) {
+        this.insertMovement({
+          sku: line.sku,
+          location_id: input.location_id,
+          movement_type: "receipt",
+          on_hand_delta: line.quantity,
+          reserved_delta: 0,
+          lot_code: line.lot_code ?? null,
+          expiry_date: line.expiry_date ?? null,
+          reason: `Supplier delivery ${input.delivery_id}${input.purchase_order ? ` for PO ${input.purchase_order}` : ""}`.slice(0, 240),
+          reference_type: "supplier_receipt",
+          reference_id: referenceId,
+          actor: `supplier:${input.supplier_id}`
+        });
+      }
+      return { duplicate: false, reference_id: referenceId };
+    });
+  }
+
+  recordSupplierReceiptException(supplierId: string, deliveryId: string, payload: unknown, message: string) {
+    const now = new Date().toISOString();
+    this.database.prepare(`
+      INSERT INTO supplier_receipts(supplier_id, delivery_id, status, payload, message, received_at, processed_at)
+      VALUES (?, ?, 'exception', ?, ?, ?, NULL)
+      ON CONFLICT(supplier_id, delivery_id) DO UPDATE SET
+        status = 'exception', payload = excluded.payload, message = excluded.message,
+        received_at = excluded.received_at, processed_at = NULL
+      WHERE supplier_receipts.status != 'received'
+    `).run(supplierId, deliveryId, JSON.stringify(payload), message.slice(0, 500), now);
+  }
+
+  getSupplierReceipt(supplierId: string, deliveryId: string) {
+    return this.database.prepare(`
+      SELECT status, message, received_at FROM supplier_receipts WHERE supplier_id = ? AND delivery_id = ?
+    `).get(supplierId, deliveryId) as { status: "received" | "exception"; message: string | null; received_at: string } | undefined;
+  }
+
+  listSupplierReceiptExceptions(limit = 100) {
+    return this.database.prepare(`
+      SELECT supplier_id, delivery_id, payload, message, received_at
+      FROM supplier_receipts WHERE status = 'exception' ORDER BY received_at DESC LIMIT ?
+    `).all(Math.max(1, Math.min(500, limit))).map((row) => {
+      const item = row as { supplier_id: string; delivery_id: string; payload: string; message: string | null; received_at: string };
+      return { ...item, payload: JSON.parse(item.payload) as unknown };
     });
   }
 

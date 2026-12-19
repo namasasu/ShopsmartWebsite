@@ -97,6 +97,31 @@ is suitable for this single-instance portfolio setup; a multi-instance
 deployment should move the ledger to a managed relational database such as
 PostgreSQL.
 
+## Supplier delivery integration
+
+The API accepts supplier delivery notifications at `POST /api/integrations/suppliers/deliveries`. It records a receipt only after a delivery has physically arrived and been accepted. A delivery notification should represent the received quantity, so partial deliveries are sent as separate delivery IDs. Receipts update the inventory ledger with the supplier and delivery reference, location, quantities, and optional lot and expiry details.
+
+Enable the endpoint by setting `SHOPSMART_SUPPLIER_WEBHOOK_TOKEN` in the local `.env` file. Generate a strong token with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`; send it as `Authorization: Bearer <token>`. Keep the token in a secret manager for a deployed environment and expose the endpoint only over HTTPS.
+
+The version-one payload uses ShopSmart SKUs or catalogue GTINs as product identifiers and ShopSmart location IDs or codes (`LOC-JHB-WH` / `JHB-WH`, `LOC-CPT-STORE` / `CPT-STORE`). Supplier-specific product codes need a one-time mapping to a ShopSmart SKU or GTIN before that supplier's feed can post those lines.
+
+```json
+{
+  "supplier_id": "supplier-example",
+  "delivery_id": "DN-10482",
+  "purchase_order": "PO-3921",
+  "location_code": "JHB-WH",
+  "lines": [
+    { "gtin": "6001234567890", "quantity": 24, "lot_code": "LOT-77", "expiry_date": "2027-08-31" },
+    { "sku": "SS-HM-001", "quantity": 6 }
+  ]
+}
+```
+
+ShopSmart validates every line before recording any of the delivery. Repeated delivery IDs from the same supplier are idempotent and cannot increase stock twice. Unknown products, locations, or invalid quantities are recorded as exceptions and shown in Admin → Inventory; after correcting the source mapping or delivery details, the supplier can resend the same delivery ID. The integration status and endpoint are also shown in Admin → Inventory.
+
+This is the supplier-neutral receiving contract. The final connector still needs to be matched to the chosen supplier or purchasing system's API, webhook, or delivery export format.
+
 ## Run with Docker
 
 Prerequisite: Docker Desktop with Compose enabled.
