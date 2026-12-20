@@ -156,6 +156,29 @@ refresh the dependency volume with `docker compose run --rm shopsmart npm ci`,
 then run `docker compose up --build`. Avoid `docker compose down --volumes` when
 you want to keep the inventory database in the `shopsmart_data` volume.
 
+## Deploy to Render free tier
+
+The repository includes a Render Blueprint in `render.yaml` for the API,
+storefront, and admin console. Push the repository to GitHub, sign in to Render,
+choose **New → Blueprint**, and select the repository. Render will create the
+three services. When prompted, enter a strong value for
+`SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD`; the admin email is
+`admin@shopsmart.co.za`. The storefront and admin URLs are configured as
+`https://shopsmart-storefront.onrender.com` and
+`https://shopsmart-admin.onrender.com`, with the API at
+`https://shopsmart-api.onrender.com`.
+
+Customer email verification requires a Resend API key and a verified sender.
+Add `RESEND_API_KEY` and `SHOPSMART_EMAIL_FROM` to the API service's Render
+environment. Add `SHOPSMART_STOREFRONT_URL` there if the storefront service URL
+differs from the configured URL. Keep PayFast disabled until sandbox or live
+merchant credentials are configured.
+
+Render's free web services can sleep while idle. This API stores data in local
+SQLite, and the free service has no persistent disk, so inventory, orders, and
+accounts may reset when the service is restarted or redeployed. Use persistent
+storage before relying on the deployment for real customers or orders.
+
 ## Validate
 
 ```powershell

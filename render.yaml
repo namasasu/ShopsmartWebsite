@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: shopsmart-api
+    runtime: node
+    plan: free
+    rootDir: ShopSmart-VSCode
+    buildCommand: npm ci && npm run build --workspace @shopsmart/api
+    startCommand: node apps/api/dist/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: NODE_ENV
+        value: production
+      - key: SHOPSMART_DATA_DIR
+        value: data
+      - key: SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: SHOPSMART_STOREFRONT_URL
+        value: https://shopsmart-storefront.onrender.com
+      - key: SHOPSMART_PUBLIC_API_URL
+        value: https://shopsmart-api.onrender.com
+      - key: PAYFAST_ENABLED
+        value: "false"
+
+  - type: web
+    name: shopsmart-storefront
+    runtime: static
+    rootDir: ShopSmart-VSCode
+    buildCommand: npm ci && npm run build --workspace @shopsmart/storefront
+    staticPublishPath: apps/storefront/dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://shopsmart-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  - type: web
+    name: shopsmart-admin
+    runtime: static
+    rootDir: ShopSmart-VSCode
+    buildCommand: npm ci && npm run build --workspace @shopsmart/admin
+    staticPublishPath: apps/admin/dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://shopsmart-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
