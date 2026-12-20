@@ -1,3 +1,5 @@
 # Replace https://shopsmart-api.onrender.com below with your actual API URL
 # after the API service deploys (e.g. https://shopsmart-api-abc123.onrender.com)
-/api/*  https://shopsmart-api.onrender.com/api/*  200
+# /api/*  https://shopsmart-api-abc123.onrender.com/api/*  200
+
+https://shopsmartwebsite-3.onrender.com
