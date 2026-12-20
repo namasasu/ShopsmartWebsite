@@ -3,44 +3,54 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+    container_name: shopsmart-api
     ports:
       - "4000:4000"
     environment:
       - NODE_ENV=production
       - PORT=4000
-      - SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD=ShopSmart2026
+      - SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD=${SHOPSMART_BOOTSTRAP_ADMIN_PASSWORD:-ShopSmart2026}
+      - SHOPSMART_STOREFRONT_URL=${SHOPSMART_STOREFRONT_URL:-http://localhost:5183}
+      - SHOPSMART_PUBLIC_API_URL=${SHOPSMART_PUBLIC_API_URL:-http://localhost:4000}
       - PAYFAST_ENABLED=false
     volumes:
-      - api-data:/app/data
+      - shopsmart_data:/app/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:4000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
   storefront:
     build:
       context: .
       dockerfile: apps/storefront/Dockerfile
-      args:
-        API_URL: http://localhost:4000
+    container_name: shopsmart-storefront
     ports:
       - "5183:80"
     environment:
-      - API_URL=http://localhost:4000
+      - API_URL=http://shopsmart-api:4000
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   admin:
     build:
       context: .
       dockerfile: apps/admin/Dockerfile
-      args:
-        API_URL: http://localhost:4000
+    container_name: shopsmart-admin
     ports:
       - "5184:80"
     environment:
-      - API_URL=http://localhost:4000
+      - API_URL=http://shopsmart-api:4000
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  api-data:
+  shopsmart_data:
+    driver: local
