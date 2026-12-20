@@ -578,6 +578,13 @@ export class InventoryStore {
     return this.getCustomerAccountById(customerId);
   }
 
+  updateCustomerPassword(customerId: string, passwordHash: string, passwordSalt: string) {
+    this.database.prepare(`
+      UPDATE customer_accounts SET password_hash = ?, password_salt = ?
+      WHERE customer_id = ?
+    `).run(passwordHash, passwordSalt, customerId);
+  }
+
   private mapCustomerAccount(row: Record<string, unknown>): CustomerAccountRecord {
     return {
       customer_id: String(row.customer_id),

@@ -140,7 +140,10 @@ function App() {
   const [feedStatus, setFeedStatus] = useState("Ready");
   const [formError, setFormError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountInitialMode, setAccountInitialMode] = useState<"login" | "register">("login");
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
+  const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
+  const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(null);
   const [form, setForm] = useState({
     fullName: "",
     email: "",
@@ -196,13 +199,45 @@ function App() {
     }
     void apiFetch("/api/payments/config").then((response) => response.ok ? response.json() as Promise<{ enabled: boolean }> : null)
       .then((configuration) => setOnlinePayments(configuration?.enabled ?? false)).catch(() => setOnlinePayments(false));
-    if (pageUrl.searchParams.get("customer_verified") !== "1") return;
-    setVerifiedCustomerEmail(pageUrl.searchParams.get("email") ?? "");
-    setAccountOpen(true);
-    pageUrl.searchParams.delete("customer_verified");
-    pageUrl.searchParams.delete("email");
-    window.history.replaceState({}, "", pageUrl.toString());
+    if (pageUrl.searchParams.get("customer_verified") === "1") {
+      setVerifiedCustomerEmail(pageUrl.searchParams.get("email") ?? "");
+      setAccountOpen(true);
+      pageUrl.searchParams.delete("customer_verified");
+      pageUrl.searchParams.delete("email");
+      window.history.replaceState({}, "", pageUrl.toString());
+    }
+    if (pageUrl.searchParams.get("mode") === "reset-password") {
+      setAccountInitialMode("login");
+      setAccountOpen(true);
+    }
   }, []);
+
+  const loadCustomerAccount = async () => {
+    if (!customerToken) {
+      setCustomerAccount(null);
+      return;
+    }
+    try {
+      const response = await apiFetch("/api/customer/account", {
+        headers: { Authorization: `Bearer ${customerToken}` }
+      });
+      if (!response.ok) {
+        setCustomerToken("");
+        sessionStorage.removeItem("shopsmart_customer_token");
+        setCustomerAccount(null);
+        return;
+      }
+      setCustomerAccount(await response.json() as CustomerAccount);
+    } catch {
+      setCustomerToken("");
+      sessionStorage.removeItem("shopsmart_customer_token");
+      setCustomerAccount(null);
+    }
+  };
+
+  useEffect(() => {
+    void loadCustomerAccount();
+  }, [customerToken]);
 
   const emit = (eventType: string, payload: Record<string, unknown>, topic: EventEnvelope["topic"]) => {
     const event: EventEnvelope = {
@@ -359,6 +394,12 @@ function App() {
 
   const startCheckout = () => {
     if (cart.length === 0) return;
+    if (!customerToken) {
+      setAccountInitialMode("register");
+      setAccountOpen(true);
+      setDrawerOpen(false);
+      return;
+    }
     setStep("checkout");
     setDrawerOpen(true);
     emit("checkout_started", { cart_value: totals.total }, "ecom.clickstream");
@@ -379,7 +420,7 @@ function App() {
     try {
       response = await apiFetch("/api/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
         body: JSON.stringify({
           lines,
           delivery_method: form.deliveryMethod,
@@ -398,6 +439,16 @@ function App() {
       });
     } catch {
       setFormError("The API is unavailable. Please try again.");
+      return;
+    }
+    if (response.status === 401) {
+      setCustomerToken("");
+      sessionStorage.removeItem("shopsmart_customer_token");
+      setCustomerAccount(null);
+      setAccountInitialMode("login");
+      setAccountOpen(true);
+      setDrawerOpen(false);
+      setFormError("Please sign in to place an order.");
       return;
     }
     if (!response.ok) {
@@ -465,7 +516,7 @@ function App() {
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
         </nav>
-        <button className="account-button" onClick={() => setAccountOpen(true)}>Account</button>
+        <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountOpen(true); }}>Account</button>
         <button className="cart-button" onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
           Cart <span>{cartCount}</span>
         </button>
@@ -474,7 +525,19 @@ function App() {
       <div className="notice">Portfolio demo · synthetic data · no payments taken</div>
 
       {accountOpen ? (
-        <CustomerAccountPage products={products} verifiedEmail={verifiedCustomerEmail} onClose={() => setAccountOpen(false)} />
+        <CustomerAccountPage
+          products={products}
+          verifiedEmail={verifiedCustomerEmail}
+          customerToken={customerToken}
+          setCustomerToken={setCustomerToken}
+          initialMode={accountInitialMode}
+          onAuthenticated={() => {
+            setAccountOpen(false);
+            setStep("checkout");
+            setDrawerOpen(true);
+          }}
+          onClose={() => setAccountOpen(false)}
+        />
       ) : (
       <main id="top">
         <section className="hero">
@@ -735,10 +798,18 @@ function App() {
 function CustomerAccountPage({
   products,
   verifiedEmail,
+  customerToken,
+  setCustomerToken,
+  initialMode,
+  onAuthenticated,
   onClose
 }: {
   products: Product[];
   verifiedEmail: string;
+  customerToken: string;
+  setCustomerToken: (token: string) => void;
+  initialMode: "login" | "register";
+  onAuthenticated: () => void;
   onClose: () => void;
 }) {
   const [email, setEmail] = useState(verifiedEmail);
@@ -746,7 +817,7 @@ function CustomerAccountPage({
   const [verificationNotice, setVerificationNotice] = useState(verifiedEmail ? "Your email is verified. Sign in to continue." : "");
   const [verificationLink, setVerificationLink] = useState("");
   const [canResendVerification, setCanResendVerification] = useState(false);
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(initialMode);
   const [registration, setRegistration] = useState({
     fullName: "",
     email: "",
@@ -755,7 +826,14 @@ function CustomerAccountPage({
     marketing: false,
     profiling: false
   });
-  const [token, setToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotStatus, setForgotStatus] = useState<"idle" | "sent" | "error">("idle");
+  const [forgotResetLink, setForgotResetLink] = useState("");
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetConfirmPassword, setResetConfirmPassword] = useState("");
+  const [resetStatus, setResetStatus] = useState<"idle" | "success" | "error">("idle");
   const [account, setAccount] = useState<CustomerAccount | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
   const [trace, setTrace] = useState<CustomerTrace | null>(null);
@@ -783,6 +861,19 @@ function CustomerAccountPage({
     setProfilePhone(account.phone);
   }, [account]);
 
+  useEffect(() => {
+    const pageUrl = new URL(window.location.href);
+    if (pageUrl.searchParams.get("mode") === "reset-password") {
+      setResetEmail(pageUrl.searchParams.get("email") ?? "");
+      setResetToken(pageUrl.searchParams.get("token") ?? "");
+      setMode("reset");
+      pageUrl.searchParams.delete("mode");
+      pageUrl.searchParams.delete("email");
+      pageUrl.searchParams.delete("token");
+      window.history.replaceState({}, "", pageUrl.toString());
+    }
+  }, []);
+
   const loadAccount = async (sessionToken: string) => {
     setLoading(true);
     setError("");
@@ -794,7 +885,7 @@ function CustomerAccountPage({
       setAccount(await response.json() as CustomerAccount);
     } catch (caught: unknown) {
       setAccount(null);
-      setToken("");
+      setCustomerToken("");
       sessionStorage.removeItem("shopsmart_customer_token");
       setError(caught instanceof Error ? caught.message : "Account unavailable");
     } finally {
@@ -803,7 +894,7 @@ function CustomerAccountPage({
   };
 
   useEffect(() => {
-    if (token) void loadAccount(token);
+    if (customerToken) void loadAccount(customerToken);
   }, []);
 
   const login = async (event: React.FormEvent) => {
@@ -823,8 +914,9 @@ function CustomerAccountPage({
       }
       const result = await response.json() as { token: string };
       sessionStorage.setItem("shopsmart_customer_token", result.token);
-      setToken(result.token);
+      setCustomerToken(result.token);
       await loadAccount(result.token);
+      onAuthenticated();
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "Sign-in failed");
       setLoading(false);
@@ -894,13 +986,66 @@ function CustomerAccountPage({
     }
   };
 
+  const forgotPassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    setForgotStatus("idle");
+    try {
+      const response = await apiFetch("/api/customer/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: forgotEmail })
+      });
+      const result = await response.json() as { message?: string; reset_link?: string };
+      if (!response.ok) throw new Error(result.message ?? "Reset link could not be requested");
+      setForgotResetLink(result.reset_link ?? "");
+      setForgotStatus("sent");
+      setError("");
+    } catch (caught: unknown) {
+      setForgotStatus("error");
+      setError(caught instanceof Error ? caught.message : "Reset link could not be requested");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    setResetStatus("idle");
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetStatus("error");
+      setError("Passwords do not match");
+      setLoading(false);
+      return;
+    }
+    try {
+      const response = await apiFetch("/api/customer/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resetEmail, token: resetToken, password: resetNewPassword })
+      });
+      const result = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(result.message ?? "Password could not be reset");
+      setResetStatus("success");
+      setError("");
+    } catch (caught: unknown) {
+      setResetStatus("error");
+      setError(caught instanceof Error ? caught.message : "Password could not be reset");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const loadTrace = async (order: CustomerOrder) => {
     setSelectedOrder(order);
     setTrace(null);
     setError("");
     try {
       const response = await apiFetch(`/api/customer/orders/${order.order_id}/trace`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${customerToken}` }
       });
       if (!response.ok) throw new Error("Order trace could not be loaded");
       setTrace(await response.json() as CustomerTrace);
@@ -916,7 +1061,7 @@ function CustomerAccountPage({
     try {
       const response = await apiFetch("/api/customer/profile", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
         body: JSON.stringify({
           full_name: profileName,
           phone: profilePhone,
@@ -943,7 +1088,7 @@ function CustomerAccountPage({
     try {
       const response = await apiFetch(`/api/customer/orders/${orderEdit.order_id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
         body: JSON.stringify(orderEdit)
       });
       const result = await response.json() as { order: CustomerOrder; email_notification: { status: string }; error?: string };
@@ -971,7 +1116,7 @@ function CustomerAccountPage({
     try {
       const response = await apiFetch(`/api/customer/orders/${order.order_id}/cancel`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${customerToken}` }
       });
       const result = await response.json() as { order: CustomerOrder; email_notification: { status: string }; error?: string };
       if (!response.ok) throw new Error(result.error ?? "Order could not be cancelled");
@@ -988,7 +1133,7 @@ function CustomerAccountPage({
 
   const logout = () => {
     sessionStorage.removeItem("shopsmart_customer_token");
-    setToken("");
+    setCustomerToken("");
     setAccount(null);
     setSelectedOrder(null);
     setTrace(null);
@@ -1020,6 +1165,7 @@ function CustomerAccountPage({
             <div className="account-mode-switch" aria-label="Customer account options">
               <button className={mode === "login" ? "active" : ""} type="button" onClick={() => { setMode("login"); setError(""); }}>Sign in</button>
               <button className={mode === "register" ? "active" : ""} type="button" onClick={() => { setMode("register"); setError(""); setVerificationNotice(""); setVerificationLink(""); }}>Create account</button>
+              <button className={mode === "forgot" ? "active" : ""} type="button" onClick={() => { setMode("forgot"); setError(""); setForgotStatus("idle"); }}>Forgot password?</button>
             </div>
             {mode === "login" ? (
               <form onSubmit={(event) => void login(event)}>
@@ -1033,7 +1179,7 @@ function CustomerAccountPage({
                 {error && <p role="alert" className="error">{error}</p>}
                 <button className="primary full" type="submit" disabled={loading}>{loading ? "Signing in…" : "Sign in to my account"}</button>
               </form>
-            ) : (
+            ) : mode === "register" ? (
               <form onSubmit={(event) => void register(event)}>
                 <p className="eyebrow">New to ShopSmart</p>
                 <h2>Create your account</h2>
@@ -1049,7 +1195,31 @@ function CustomerAccountPage({
                 {error && <p role="alert" className="error">{error}</p>}
                 <button className="primary full" type="submit" disabled={loading}>{loading ? "Creating account…" : "Create my account"}</button>
               </form>
-            )}
+            ) : mode === "forgot" ? (
+              <form onSubmit={(event) => void forgotPassword(event)}>
+                <p className="eyebrow">Reset your password</p>
+                <h2>Forgot password?</h2>
+                <p>Enter your email address and we will send you a link to reset your password.</p>
+                <label>Email address<input type="email" value={forgotEmail} onChange={(event) => setForgotEmail(event.target.value)} required /></label>
+                {forgotStatus === "sent" && <p role="status" className="verification-notice">If a verified account exists for this email, a password reset link has been sent.</p>}
+                {forgotResetLink && <p role="status" className="verification-notice">Email is not configured. <a href={forgotResetLink}>Open the local password reset link</a>.</p>}
+                {forgotStatus === "error" && <p role="alert" className="error">{error}</p>}
+                <button className="primary full" type="submit" disabled={loading}>{loading ? "Sending…" : "Send reset link"}</button>
+              </form>
+            ) : mode === "reset" ? (
+              <form onSubmit={(event) => void handleResetPassword(event)}>
+                <p className="eyebrow">Set a new password</p>
+                <h2>Reset password</h2>
+                <p>Enter a new password for your ShopSmart account.</p>
+                <label>Email address<input type="email" value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} required /></label>
+                <label>Reset token<input type="text" value={resetToken} onChange={(event) => setResetToken(event.target.value)} required /><small>Paste the token from your reset email.</small></label>
+                <label>New password<input type="password" value={resetNewPassword} onChange={(event) => setResetNewPassword(event.target.value)} minLength={12} autoComplete="new-password" required /><small>Use at least 12 characters.</small></label>
+                <label>Confirm password<input type="password" value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} minLength={12} autoComplete="new-password" required /></label>
+                {resetStatus === "success" && <p role="status" className="verification-notice">Password reset successfully. Please sign in with your new password.</p>}
+                {resetStatus === "error" && <p role="alert" className="error">{error}</p>}
+                <button className="primary full" type="submit" disabled={loading}>{loading ? "Resetting…" : "Reset my password"}</button>
+              </form>
+            ) : <></>}
           </div>
         </section>
       ) : (

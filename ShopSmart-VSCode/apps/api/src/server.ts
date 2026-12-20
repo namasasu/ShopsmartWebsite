@@ -25,6 +25,14 @@ type EventTopic = "ecom.clickstream" | "ecom.orders";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
 type PaymentStatus = "not_required" | "pending" | "paid" | "failed" | "expired" | "refund_required";
 
+declare global {
+  namespace Express {
+    interface Request {
+      customer?: { customer_id: string; name: string; email: string; phone: string };
+    }
+  }
+}
+
 interface Product {
   sku: string;
   name: string;
@@ -245,6 +253,7 @@ for (const account of inventoryStore.listCustomerAccounts()) {
 }
 
 const customerSessions = new Map<string, string>();
+const customerResetTokens = new Map<string, { customerId: string; expiresAt: number }>();
 const adminSessions = new Map<string, string>();
 const ADMIN_PERMISSIONS = [
   "dashboard:view",
@@ -490,6 +499,44 @@ async function sendCustomerVerificationEmail(email: string, name: string, token:
     return { status: "sent", messageId: result.id };
   } catch (error) {
     console.error("Customer verification email failed:", error);
+    return process.env.NODE_ENV === "production"
+      ? { status: "failed" }
+      : { status: "preview", previewUrl: link.toString() };
+  }
+}
+
+async function sendCustomerPasswordResetEmail(email: string, name: string, token: string): Promise<CustomerVerificationResult> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.SHOPSMART_EMAIL_FROM;
+  const storefrontUrl = process.env.SHOPSMART_STOREFRONT_URL ?? "http://localhost:5183";
+  const link = new URL("/?mode=reset-password", storefrontUrl);
+  link.searchParams.set("email", email);
+  link.searchParams.set("token", token);
+  if (!apiKey || !from) {
+    return process.env.NODE_ENV === "production"
+      ? { status: "not_configured" }
+      : { status: "preview", previewUrl: link.toString() };
+  }
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": `shopsmart/customer-reset/${createHash("sha256").update(`${email}/${token}`).digest("hex")}` },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: "Reset your ShopSmart password",
+        text: `Hello ${name},\n\nReset your ShopSmart account password: ${link.toString()}\n\nThis link expires in 30 minutes. If you did not request this, you can ignore this message.`,
+        html: `<main style="font-family:Arial,sans-serif;color:#173b2d;max-width:600px;margin:auto"><h1 style="color:#12372a">ShopSmart</h1><p>Hello ${escapeHtml(name)},</p><p>Reset your ShopSmart account password.</p><p><a href="${escapeHtml(link.toString())}" style="display:inline-block;padding:12px 18px;background:#12372a;color:#fff;text-decoration:none;border-radius:5px">Reset password</a></p><p>This link expires in 30 minutes. If you did not request this, you can ignore this message.</p></main>`
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return process.env.NODE_ENV === "production"
+      ? { status: "failed" }
+      : { status: "preview", previewUrl: link.toString() };
+    const result = await response.json() as { id?: string };
+    return { status: "sent", messageId: result.id };
+  } catch (error) {
+    console.error("Customer password reset email failed:", error);
     return process.env.NODE_ENV === "production"
       ? { status: "failed" }
       : { status: "preview", previewUrl: link.toString() };
@@ -864,7 +911,7 @@ app.get("/api/products", (_request, response) => {
   })));
 });
 
-app.post("/api/orders", async (request, response) => {
+app.post("/api/orders", requireCustomer, async (request, response) => {
   const body = request.body as {
     lines?: Array<{ sku: string; quantity: number }>;
     delivery_method?: DeliveryMethod;
@@ -880,6 +927,10 @@ app.post("/api/orders", async (request, response) => {
     city?: string;
     postal_code?: string;
   };
+
+  const customer = request.customer!;
+  const customerEmail = customer.email;
+  const customerId = customer.customer_id;
 
   if (!Array.isArray(body.lines) || body.lines.length === 0) {
     response.status(400).json({ error: "At least one cart line is required" });
@@ -918,25 +969,6 @@ app.post("/api/orders", async (request, response) => {
     response.status(503).json({ error: "PayFast is enabled but merchant credentials are incomplete." });
     return;
   }
-  const customerEmail = body.email?.trim().toLowerCase();
-  let customer = customerEmail
-    ? customers.find((item) => item.email.toLowerCase() === customerEmail)
-    : undefined;
-  if (!customer && customerEmail) {
-    customer = {
-      customer_id: `CUST-${1001 + customers.length}`,
-      name: body.full_name?.trim() || "ShopSmart customer",
-      email: customerEmail,
-      phone: `${body.country_code.trim()} ${body.phone.trim()}`,
-      consent_marketing: body.consent_marketing === true,
-      consent_profiling: body.consent_profiling === true,
-      created_at: new Date().toISOString()
-    };
-    customers.push(customer);
-  } else if (customer && body.phone?.trim()) {
-    customer.phone = `${body.country_code.trim()} ${body.phone.trim()}`;
-  }
-  const customerId = customer?.customer_id ?? "CUST-GUEST";
   const paymentStatusToken = payment.enabled ? randomBytes(32).toString("hex") : "";
   const order: StoredOrder = {
     order_id: createOrderId(),
@@ -953,8 +985,8 @@ app.post("/api/orders", async (request, response) => {
     consent_marketing: body.consent_marketing === true,
     consent_profiling: body.consent_profiling === true,
     customer_id: customerId,
-    customer_name: customer?.name ?? body.full_name?.trim() ?? "Guest shopper",
-    customer_email: customer?.email ?? customerEmail ?? "guest@example.com",
+    customer_name: customer.name,
+    customer_email: customerEmail,
     status: payment.enabled ? "Awaiting payment" : "Confirmed",
     payment_status: payment.enabled ? "pending" : "not_required",
     ...(payment.enabled ? {
@@ -1455,6 +1487,52 @@ app.post("/api/customer/resend-verification", async (request, response) => {
   });
 });
 
+app.post("/api/customer/forgot-password", async (request, response) => {
+  const submittedEmail = (request.body as { email?: unknown }).email;
+  const email = typeof submittedEmail === "string" ? submittedEmail.trim().toLowerCase() : "";
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    response.status(400).json({ error: "Enter a valid email address" });
+    return;
+  }
+  const account = inventoryStore.getCustomerAccountByEmail(email);
+  let resetLink: string | undefined;
+  if (account && account.email_verified_at) {
+    const token = randomBytes(32).toString("hex");
+    customerResetTokens.set(token, { customerId: account.customer_id, expiresAt: Date.now() + 30 * 60 * 1000 });
+    const resetEmail = await sendCustomerPasswordResetEmail(account.email, account.name, token);
+    resetLink = resetEmail.status === "preview" ? resetEmail.previewUrl : undefined;
+  }
+  response.status(202).json({
+    message: "If a verified account exists for this email, a password reset link has been sent.",
+    reset_link: resetLink
+  });
+});
+
+app.post("/api/customer/reset-password", async (request, response) => {
+  const body = request.body as { email?: unknown; token?: unknown; password?: unknown };
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const token = typeof body.token === "string" ? body.token : "";
+  const account = email ? inventoryStore.getCustomerAccountByEmail(email) : undefined;
+  const reset = token ? customerResetTokens.get(token) : undefined;
+  if (!account || !reset || reset.customerId !== account.customer_id || Date.now() > reset.expiresAt) {
+    response.status(400).json({ error: "Invalid or expired reset link" });
+    return;
+  }
+  let password: ReturnType<typeof passwordInputs>;
+  try {
+    password = passwordInputs(body.password);
+  } catch (error) {
+    response.status(400).json({ error: error instanceof Error ? error.message : "Choose a valid password" });
+    return;
+  }
+  inventoryStore.updateCustomerPassword(account.customer_id, password.password_hash, password.password_salt);
+  customerResetTokens.delete(token);
+  for (const [sessionToken, customerId] of customerSessions) {
+    if (customerId === account.customer_id) customerSessions.delete(sessionToken);
+  }
+  response.json({ message: "Password reset successfully. Please sign in with your new password." });
+});
+
 app.post("/api/admin/login", (request, response) => {
   const body = request.body as { email?: string; password?: string };
   const email = body.email?.trim().toLowerCase();
@@ -1759,6 +1837,23 @@ app.post("/api/customer/register", async (request, response) => {
     email
   });
 });
+
+function requireCustomer(request: Request, response: Response, next: NextFunction) {
+  const authorization = request.header("authorization");
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const customerId = customerSessions.get(token);
+  if (!customerId) {
+    response.status(401).json({ error: "Customer sign-in is required to place an order" });
+    return;
+  }
+  const customer = customers.find((item) => item.customer_id === customerId);
+  if (!customer) {
+    response.status(401).json({ error: "Customer session is invalid" });
+    return;
+  }
+  request.customer = customer;
+  next();
+}
 
 function getCustomerFromRequest(request: Request) {
   const authorization = request.header("authorization");
