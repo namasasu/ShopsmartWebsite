@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { apiFetch } from "./api";
 
 type Category = "All" | "Pantry" | "Home" | "Tech" | "Fashion";
 type DeliveryMethod = "standard" | "collect";
@@ -174,7 +175,7 @@ function App() {
         let attempts = 0;
         const timer = window.setInterval(() => {
           attempts += 1;
-          void fetch(`/api/payments/orders/${encodeURIComponent(returnedOrderId)}?token=${encodeURIComponent(paymentToken)}`)
+          void apiFetch(`/api/payments/orders/${encodeURIComponent(returnedOrderId)}?token=${encodeURIComponent(paymentToken)}`)
             .then((response) => response.ok ? response.json() as Promise<{ payment_status: string }> : null)
             .then((result) => {
               if (result?.payment_status === "paid") {
@@ -193,7 +194,7 @@ function App() {
       pageUrl.searchParams.delete("payment_token");
       window.history.replaceState({}, "", pageUrl);
     }
-    void fetch("/api/payments/config").then((response) => response.ok ? response.json() as Promise<{ enabled: boolean }> : null)
+    void apiFetch("/api/payments/config").then((response) => response.ok ? response.json() as Promise<{ enabled: boolean }> : null)
       .then((configuration) => setOnlinePayments(configuration?.enabled ?? false)).catch(() => setOnlinePayments(false));
     if (pageUrl.searchParams.get("customer_verified") !== "1") return;
     setVerifiedCustomerEmail(pageUrl.searchParams.get("email") ?? "");
@@ -214,7 +215,7 @@ function App() {
       ...payload
     };
     setEvents((current) => [event, ...current].slice(0, 40));
-    void fetch("/api/events", {
+    void apiFetch("/api/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ events: [event] })
@@ -228,7 +229,7 @@ function App() {
     let active = true;
     const refreshCatalogue = async () => {
       try {
-        const response = await fetch("/api/products", { cache: "no-store" });
+        const response = await apiFetch("/api/products", { cache: "no-store" });
         if (!response.ok) throw new Error("Unable to load catalogue");
         const data = await response.json() as Product[];
         if (!active) return;
@@ -376,7 +377,7 @@ function App() {
     const lines = cart.map((line) => ({ sku: line.sku, quantity: line.quantity }));
     let response: Response;
     try {
-      response = await fetch("/api/orders", {
+      response = await apiFetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -786,7 +787,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/customer/account", {
+      const response = await apiFetch("/api/customer/account", {
         headers: { Authorization: `Bearer ${sessionToken}` }
       });
       if (!response.ok) throw new Error("Your customer session has expired");
@@ -810,7 +811,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/customer/login", {
+      const response = await apiFetch("/api/customer/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password })
@@ -835,7 +836,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/customer/register", {
+      const response = await apiFetch("/api/customer/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -875,7 +876,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/customer/resend-verification", {
+      const response = await apiFetch("/api/customer/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email })
@@ -898,7 +899,7 @@ function CustomerAccountPage({
     setTrace(null);
     setError("");
     try {
-      const response = await fetch(`/api/customer/orders/${order.order_id}/trace`, {
+      const response = await apiFetch(`/api/customer/orders/${order.order_id}/trace`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!response.ok) throw new Error("Order trace could not be loaded");
@@ -913,7 +914,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/customer/profile", {
+      const response = await apiFetch("/api/customer/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -940,7 +941,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/customer/orders/${orderEdit.order_id}`, {
+      const response = await apiFetch(`/api/customer/orders/${orderEdit.order_id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(orderEdit)
@@ -968,7 +969,7 @@ function CustomerAccountPage({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/customer/orders/${order.order_id}/cancel`, {
+      const response = await apiFetch(`/api/customer/orders/${order.order_id}/cancel`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -1232,7 +1233,7 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
     try {
       const headers = { "X-Support-Token": token };
       if (!conversationId) {
-        const listResponse = await fetch("/api/support/conversations", { headers });
+        const listResponse = await apiFetch("/api/support/conversations", { headers });
         if (!listResponse.ok) throw new Error("Your chat session could not be restored.");
         const conversations = await listResponse.json() as SupportConversation[];
         const storedId = localStorage.getItem("shopsmart_support_conversation");
@@ -1241,7 +1242,7 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
         conversationId = current.conversation_id;
         localStorage.setItem("shopsmart_support_conversation", conversationId);
       }
-      const response = await fetch(`/api/support/conversations/${conversationId}`, { headers });
+      const response = await apiFetch(`/api/support/conversations/${conversationId}`, { headers });
       if (!response.ok) throw new Error("This chat could not be loaded. Start a new conversation.");
       const result = await response.json() as { conversation: SupportConversation; messages: SupportMessage[] };
       setConversation(result.conversation);
@@ -1269,7 +1270,7 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
     setError("");
     try {
       if (!conversation) {
-        const response = await fetch("/api/support/conversations", {
+        const response = await apiFetch("/api/support/conversations", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1287,7 +1288,7 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
         setConversation(result.conversation);
         setMessages(result.messages ?? []);
       } else {
-        const response = await fetch(`/api/support/conversations/${conversation.conversation_id}/messages`, {
+        const response = await apiFetch(`/api/support/conversations/${conversation.conversation_id}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Support-Token": accessToken },
           body: JSON.stringify({ message: draft })

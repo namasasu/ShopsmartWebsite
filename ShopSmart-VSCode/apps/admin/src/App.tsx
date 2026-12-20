@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
+import { apiFetch } from "./api";
 
 type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Data quality" | "Users" | "My account" | "AI Agent";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
@@ -299,7 +300,7 @@ function App() {
     if (!adminToken) return;
     const verifySession = async () => {
       try {
-        const response = await fetch("/api/admin/session", {
+        const response = await apiFetch("/api/admin/session", {
           headers: { Authorization: `Bearer ${adminToken}` }
         });
         if (!response.ok) throw new Error("Admin session expired");
@@ -328,7 +329,7 @@ function App() {
       setError("");
       try {
         const request = (allowed: boolean, endpoint: string) => allowed
-          ? fetch(endpoint, { headers: adminAuthorization })
+          ? apiFetch(endpoint, { headers: adminAuthorization })
           : Promise.resolve(null);
         const [dashboardResponse, productsResponse, ordersResponse, customersResponse, quarantineResponse, inventoryResponse, locationsResponse, supplierFeedResponse, usersResponse, permissionsResponse] = await Promise.all([
           request(hasPermission("dashboard:view") || hasPermission("performance:view"), "/api/admin/dashboard"),
@@ -364,7 +365,7 @@ function App() {
 
   const saveProduct = async () => {
     if (!selectedProduct) return;
-    const response = await fetch(isAddingProduct ? "/api/admin/products" : `/api/admin/products/${selectedProduct.sku}`, {
+    const response = await apiFetch(isAddingProduct ? "/api/admin/products" : `/api/admin/products/${selectedProduct.sku}`, {
       method: isAddingProduct ? "POST" : "PATCH",
       headers: { "Content-Type": "application/json", ...adminAuthorization },
       body: JSON.stringify({
@@ -410,7 +411,7 @@ function App() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch(`/api/admin/data-quality/${encodeURIComponent(id)}/action`, {
+      const response = await apiFetch(`/api/admin/data-quality/${encodeURIComponent(id)}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...adminAuthorization },
         body: JSON.stringify({ action })
@@ -427,7 +428,7 @@ function App() {
   };
 
   const updateOrderStatus = async (orderId: string, status: OrderStatus, collectedBy?: string) => {
-    const response = await fetch(`/api/admin/orders/${orderId}/status`, {
+    const response = await apiFetch(`/api/admin/orders/${orderId}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...adminAuthorization },
       body: JSON.stringify({ status, collected_by: collectedBy })
@@ -452,7 +453,7 @@ function App() {
   };
 
   const updateDeliveryDate = async (orderId: string, deliveryDueDate: string) => {
-    const response = await fetch(`/api/admin/orders/${orderId}/delivery-date`, {
+    const response = await apiFetch(`/api/admin/orders/${orderId}/delivery-date`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...adminAuthorization },
       body: JSON.stringify({ delivery_due_date: deliveryDueDate })
@@ -497,9 +498,9 @@ function App() {
 
   const refreshInventory = async () => {
     const [inventoryResponse, locationsResponse, supplierFeedResponse] = await Promise.all([
-      fetch("/api/admin/inventory", { headers: adminAuthorization }),
-      fetch("/api/admin/inventory/locations", { headers: adminAuthorization }),
-      fetch("/api/admin/inventory/supplier-exceptions", { headers: adminAuthorization })
+      apiFetch("/api/admin/inventory", { headers: adminAuthorization }),
+      apiFetch("/api/admin/inventory/locations", { headers: adminAuthorization }),
+      apiFetch("/api/admin/inventory/supplier-exceptions", { headers: adminAuthorization })
     ]);
     if (!inventoryResponse.ok || !locationsResponse.ok || !supplierFeedResponse.ok) throw new Error("Inventory could not be refreshed");
     setInventory(await inventoryResponse.json() as InventoryItem[]);
@@ -509,8 +510,8 @@ function App() {
 
   const refreshAdminUsers = async () => {
     const [usersResponse, permissionsResponse] = await Promise.all([
-      fetch("/api/admin/users", { headers: adminAuthorization }),
-      fetch("/api/admin/permissions", { headers: adminAuthorization })
+      apiFetch("/api/admin/users", { headers: adminAuthorization }),
+      apiFetch("/api/admin/permissions", { headers: adminAuthorization })
     ]);
     if (!usersResponse.ok || !permissionsResponse.ok) throw new Error("User access settings could not be refreshed");
     setAdminUsers(await usersResponse.json() as AdminUser[]);
@@ -662,7 +663,7 @@ function SupportView({
 
   const loadInbox = async () => {
     try {
-      const response = await fetch(`/api/admin/support/conversations?status=${filter}`, {
+      const response = await apiFetch(`/api/admin/support/conversations?status=${filter}`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       if (!response.ok) throw new Error("Support inbox could not be loaded");
@@ -677,7 +678,7 @@ function SupportView({
   const loadThread = async (conversationId: string) => {
     if (!conversationId) { setMessages([]); return; }
     try {
-      const response = await fetch(`/api/admin/support/conversations/${conversationId}`, {
+      const response = await apiFetch(`/api/admin/support/conversations/${conversationId}`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       if (!response.ok) throw new Error("Conversation could not be loaded");
@@ -705,7 +706,7 @@ function SupportView({
     if (!selectedId || !draft.trim()) return;
     setLoading(true);
     try {
-      const response = await fetch(`/api/admin/support/conversations/${selectedId}/messages`, {
+      const response = await apiFetch(`/api/admin/support/conversations/${selectedId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ message: draft })
@@ -725,7 +726,7 @@ function SupportView({
 
   const updateConversation = async (patch: { status?: "open" | "resolved"; assign_to_me?: boolean }) => {
     if (!selectedId) return;
-    const response = await fetch(`/api/admin/support/conversations/${selectedId}`, {
+    const response = await apiFetch(`/api/admin/support/conversations/${selectedId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
       body: JSON.stringify(patch)
@@ -793,7 +794,7 @@ function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; on
   const [testResponse, setTestResponse] = useState("");
 
   useEffect(() => {
-    void fetch("/api/admin/ai-agent", { headers: { Authorization: `Bearer ${adminToken}` } })
+    void apiFetch("/api/admin/ai-agent", { headers: { Authorization: `Bearer ${adminToken}` } })
       .then((r) => r.ok ? r.json() as Promise<AiAgentConfig> : null)
       .then((data) => data && setConfig(data))
       .catch(() => onError("Failed to load AI agent config"));
@@ -805,7 +806,7 @@ function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; on
     setSaving(true);
     onError("");
     try {
-      const response = await fetch("/api/admin/ai-agent", {
+      const response = await apiFetch("/api/admin/ai-agent", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify(config)
@@ -826,7 +827,7 @@ function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; on
     setTesting(true);
     setTestResponse("");
     try {
-      const response = await fetch("/api/admin/ai-agent/test", {
+      const response = await apiFetch("/api/admin/ai-agent/test", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ message: testQuery })
@@ -878,7 +879,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/admin/login", {
+      const response = await apiFetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password })
@@ -1127,7 +1128,7 @@ function CatalogueView({
     setImageUploading(true);
     setImageUploadError("");
     try {
-      const response = await fetch("/api/admin/products/images", {
+      const response = await apiFetch("/api/admin/products/images", {
         method: "POST",
         headers: { "Content-Type": file.type, Authorization: `Bearer ${adminToken}` },
         body: file
@@ -1247,7 +1248,7 @@ function InventoryView({
     setHistorySku(item.sku);
     try {
       const params = new URLSearchParams({ sku: item.sku, location_id: item.location_id });
-      const response = await fetch(`/api/admin/inventory/movements?${params}`, {
+      const response = await apiFetch(`/api/admin/inventory/movements?${params}`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       const result = await response.json() as InventoryMovement[] | { error?: string };
@@ -1282,7 +1283,7 @@ function InventoryView({
         endpoint = "/api/admin/inventory/reorder-point";
         payload = { ...payload, reorder_point: Number(quantity) };
       }
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: action === "reorder" ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify(payload)
@@ -1398,7 +1399,7 @@ function OrdersView({
     setSourceError("");
     setSourceTrace(null);
     try {
-      const response = await fetch(`/api/admin/orders/${orderId}/trace`, {
+      const response = await apiFetch(`/api/admin/orders/${orderId}/trace`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       if (!response.ok) throw new Error("Source event could not be loaded");
@@ -1498,7 +1499,7 @@ function CustomersView({
     setTraceOrderId(orderId);
     setTraceError("");
     try {
-      const response = await fetch(`/api/admin/orders/${orderId}/trace`, {
+      const response = await apiFetch(`/api/admin/orders/${orderId}/trace`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       if (!response.ok) throw new Error("Order trace could not be loaded");
@@ -1624,7 +1625,7 @@ function MyAccountView({ adminToken, adminName, onNotice, onError }: {
     }
     setSaving(true);
     try {
-      const response = await fetch("/api/admin/change-password", {
+      const response = await apiFetch("/api/admin/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ currentPassword, newPassword })
@@ -1684,7 +1685,7 @@ function AccessControlView({
   const [roles, setRoles] = useState<string[]>([]);
 
   useEffect(() => {
-    void fetch("/api/admin/roles", { headers: { Authorization: `Bearer ${adminToken}` } })
+    void apiFetch("/api/admin/roles", { headers: { Authorization: `Bearer ${adminToken}` } })
       .then((r) => r.ok ? r.json() as Promise<string[]> : [])
       .then((data) => setRoles(data))
       .catch(() => {});
@@ -1704,7 +1705,7 @@ function AccessControlView({
     setSaving(true);
     onError("");
     try {
-      const response = await fetch("/api/admin/users", {
+      const response = await apiFetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ name, email, password, role, permissions: granted })
@@ -1803,7 +1804,7 @@ function AdminUserEditor({ user, definitions, adminToken, currentUserId, refresh
     try {
       const payload: Record<string, unknown> = { name, permissions, active };
       if (newPassword) payload.password = newPassword;
-      const response = await fetch(`/api/admin/users/${user.user_id}`, {
+      const response = await apiFetch(`/api/admin/users/${user.user_id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify(payload)
