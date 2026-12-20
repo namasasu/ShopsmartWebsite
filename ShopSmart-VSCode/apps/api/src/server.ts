@@ -676,7 +676,7 @@ app.get("/api/support/conversations", (request, response) => {
 });
 
 app.get("/api/support/conversations/:conversationId", (request, response) => {
-  const conversation = supportConversationForCustomer(request, request.params.conversationId);
+  const conversation = supportConversationForCustomer(request, String(request.params.conversationId));
   if (!conversation) {
     response.status(404).json({ error: "Conversation not found" });
     return;
@@ -685,7 +685,7 @@ app.get("/api/support/conversations/:conversationId", (request, response) => {
 });
 
 app.post("/api/support/conversations/:conversationId/messages", limitSupportMessages, async (request, response) => {
-  const conversation = supportConversationForCustomer(request, request.params.conversationId);
+  const conversation = supportConversationForCustomer(request, String(request.params.conversationId));
   if (!conversation) {
     response.status(404).json({ error: "Conversation not found" });
     return;
@@ -734,7 +734,7 @@ app.get("/api/admin/support/conversations", requireAdmin, requireAnyPermission("
 });
 
 app.get("/api/admin/support/conversations/:conversationId", requireAdmin, requireAnyPermission("support:view", "support:reply"), (request, response) => {
-  const conversation = inventoryStore.getSupportConversation(request.params.conversationId);
+  const conversation = inventoryStore.getSupportConversation(String(request.params.conversationId));
   if (!conversation) {
     response.status(404).json({ error: "Conversation not found" });
     return;
@@ -743,7 +743,7 @@ app.get("/api/admin/support/conversations/:conversationId", requireAdmin, requir
 });
 
 app.post("/api/admin/support/conversations/:conversationId/messages", requireAdmin, requirePermission("support:reply"), async (request, response) => {
-  const conversation = inventoryStore.getSupportConversation(request.params.conversationId);
+  const conversation = inventoryStore.getSupportConversation(String(request.params.conversationId));
   const staff = adminUserForRequest(request);
   if (!conversation || !staff) {
     response.status(404).json({ error: "Conversation not found" });
@@ -769,7 +769,7 @@ app.post("/api/admin/support/conversations/:conversationId/messages", requireAdm
 });
 
 app.patch("/api/admin/support/conversations/:conversationId", requireAdmin, requirePermission("support:reply"), (request, response) => {
-  const conversation = inventoryStore.getSupportConversation(request.params.conversationId);
+  const conversation = inventoryStore.getSupportConversation(String(request.params.conversationId));
   const staff = adminUserForRequest(request);
   if (!conversation || !staff) {
     response.status(404).json({ error: "Conversation not found" });
@@ -1609,7 +1609,7 @@ app.post("/api/admin/users", requireAdmin, requirePermission("access:manage"), (
 });
 
 app.patch("/api/admin/users/:userId", requireAdmin, requireAnyPermission("access:manage", "access:grant"), (request, response) => {
-  const target = inventoryStore.getAdminUserById(request.params.userId);
+  const target = inventoryStore.getAdminUserById(String(request.params.userId));
   if (!target) {
     response.status(404).json({ error: "User not found" });
     return;
