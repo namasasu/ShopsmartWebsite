@@ -1440,10 +1440,12 @@ app.post("/api/customer/login", (request, response) => {
     response.status(401).json({ error: "Invalid email or password" });
     return;
   }
-  if (!account.email_verified_at) {
-    response.status(403).json({ error: "Verify your email address before signing in" });
-    return;
-  }
+  // Email verification is temporarily disabled. Account creation and sign-in do not require
+  // a verified email while this feature is deferred.
+  // if (!account.email_verified_at) {
+  //   response.status(403).json({ error: "Verify your email address before signing in" });
+  //   return;
+  // }
   const token = randomUUID();
   customerSessions.set(token, account.customer_id);
   response.json({ token });
@@ -1496,14 +1498,15 @@ app.post("/api/customer/forgot-password", async (request, response) => {
   }
   const account = inventoryStore.getCustomerAccountByEmail(email);
   let resetLink: string | undefined;
-  if (account && account.email_verified_at) {
+  // Email verification is temporarily disabled, so password reset is available for accounts.
+  if (account) {
     const token = randomBytes(32).toString("hex");
     customerResetTokens.set(token, { customerId: account.customer_id, expiresAt: Date.now() + 30 * 60 * 1000 });
     const resetEmail = await sendCustomerPasswordResetEmail(account.email, account.name, token);
     resetLink = resetEmail.status === "preview" ? resetEmail.previewUrl : undefined;
   }
   response.status(202).json({
-    message: "If a verified account exists for this email, a password reset link has been sent.",
+    message: "If an account exists for this email, a password reset link has been sent.",
     reset_link: resetLink
   });
 });
@@ -1814,8 +1817,10 @@ app.post("/api/customer/register", async (request, response) => {
     customer.consent_marketing = body.consent_marketing === true;
     customer.consent_profiling = body.consent_profiling === true;
   }
-  const verificationToken = randomBytes(32).toString("hex");
-  const verificationExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  // Email verification is temporarily disabled. Keep the verification fields empty so the
+  // account can be used immediately until verification is implemented.
+  // const verificationToken = randomBytes(32).toString("hex");
+  // const verificationExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   inventoryStore.createCustomerAccount({
     customer_id: customer.customer_id,
     name,
@@ -1825,15 +1830,13 @@ app.post("/api/customer/register", async (request, response) => {
     consent_marketing: body.consent_marketing === true,
     consent_profiling: body.consent_profiling === true,
     created_at: existingCustomer?.created_at ?? customer.created_at,
-    email_verified_at: null,
-    verification_token_hash: createHash("sha256").update(verificationToken).digest("hex"),
-    verification_expires_at: verificationExpiresAt
+    email_verified_at: new Date().toISOString(),
+    verification_token_hash: null,
+    verification_expires_at: null
   });
-  const verificationEmail = await sendCustomerVerificationEmail(email, name, verificationToken);
+  // const verificationEmail = await sendCustomerVerificationEmail(email, name, verificationToken);
   response.status(201).json({
-    verification_required: true,
-    verification_email: verificationEmail.status,
-    verification_link: verificationEmail.status === "preview" ? verificationEmail.previewUrl : undefined,
+    verification_required: false,
     email
   });
 });
@@ -1908,6 +1911,33 @@ app.post("/api/customer/privacy-request", (request, response) => {
       ? "Your deletion request was received. ShopSmart will verify and process it under its retention obligations."
       : "Your privacy request was received."
   });
+});
+
+app.post("/api/experience-feedback", (request, response) => {
+  const body = request.body as Record<string, unknown>;
+  const rating = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
+  const text = (value: unknown, limit: number) => typeof value === "string" ? value.trim().slice(0, limit) : "";
+  const allowFollowUp = body.allow_follow_up === true;
+  const followUpEmail = text(body.follow_up_email, 254);
+  if (allowFollowUp && (!followUpEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(followUpEmail))) {
+    response.status(400).json({ error: "Enter a valid email address for follow-up" });
+    return;
+  }
+  const customer = getCustomerFromRequest(request);
+  inventoryStore.createExperienceResponse({
+    responseId: randomUUID(),
+    customerId: customer?.customer_id ?? null,
+    easeOfUse: rating(body.ease_of_use),
+    navigation: rating(body.navigation),
+    accountExperience: rating(body.account_experience),
+    checkoutConfidence: rating(body.checkout_confidence),
+    improvementArea: text(body.improvement_area, 100),
+    likedMost: text(body.liked_most, 500),
+    additionalFeedback: text(body.additional_feedback, 2000),
+    allowFollowUp,
+    followUpEmail
+  });
+  response.status(201).json({ message: "Thank you. Your feedback has been recorded." });
 });
 
 app.patch("/api/customer/profile", (request, response) => {

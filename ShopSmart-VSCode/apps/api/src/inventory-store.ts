@@ -303,6 +303,20 @@ export class InventoryStore {
         status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'in_review', 'completed', 'rejected')),
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS experience_responses (
+        response_id TEXT PRIMARY KEY,
+        customer_id TEXT,
+        ease_of_use INTEGER,
+        navigation INTEGER,
+        account_experience INTEGER,
+        checkout_confidence INTEGER,
+        improvement_area TEXT,
+        liked_most TEXT,
+        additional_feedback TEXT,
+        allow_follow_up INTEGER NOT NULL DEFAULT 0,
+        follow_up_email TEXT,
+        created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS support_conversations (
         conversation_id TEXT PRIMARY KEY,
         customer_id TEXT,
@@ -606,6 +620,29 @@ export class InventoryStore {
       INSERT INTO privacy_requests(request_id, customer_id, email, request_type, status, created_at)
       VALUES (?, ?, ?, ?, 'received', ?)
     `).run(requestId, customerId, email, requestType, new Date().toISOString());
+  }
+
+  createExperienceResponse(input: {
+    responseId: string;
+    customerId: string | null;
+    easeOfUse: number | null;
+    navigation: number | null;
+    accountExperience: number | null;
+    checkoutConfidence: number | null;
+    improvementArea: string;
+    likedMost: string;
+    additionalFeedback: string;
+    allowFollowUp: boolean;
+    followUpEmail: string;
+  }) {
+    this.database.prepare(`
+      INSERT INTO experience_responses(
+        response_id, customer_id, ease_of_use, navigation, account_experience, checkout_confidence,
+        improvement_area, liked_most, additional_feedback, allow_follow_up, follow_up_email, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.responseId, input.customerId, input.easeOfUse, input.navigation, input.accountExperience,
+      input.checkoutConfidence, input.improvementArea, input.likedMost, input.additionalFeedback,
+      input.allowFollowUp ? 1 : 0, input.allowFollowUp ? input.followUpEmail : "", new Date().toISOString());
   }
 
   private mapCustomerAccount(row: Record<string, unknown>): CustomerAccountRecord {

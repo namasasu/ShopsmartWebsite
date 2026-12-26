@@ -142,6 +142,7 @@ function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountReturnToCheckout, setAccountReturnToCheckout] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [questionnaireOpen, setQuestionnaireOpen] = useState(false);
   const [accountInitialMode, setAccountInitialMode] = useState<"login" | "register">("login");
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
   const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
@@ -520,6 +521,7 @@ function App() {
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
         </nav>
+        <button className="survey-button" type="button" onClick={() => setQuestionnaireOpen(true)}>Feedback survey</button>
         <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountReturnToCheckout(false); setAccountOpen(true); }}>Account</button>
         <button className="cart-button" onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
           Cart <span>{cartCount}</span>
@@ -724,6 +726,13 @@ function App() {
         </div>
       )}
 
+      {questionnaireOpen && (
+        <ExperienceQuestionnaire
+          onClose={() => setQuestionnaireOpen(false)}
+          customerToken={customerToken}
+        />
+      )}
+
       <SupportChatWidget defaultName={form.fullName} defaultEmail={form.email} />
 
       {quickView && (
@@ -829,6 +838,103 @@ function App() {
             <code key={event.event_id}><span>{event.event_type}</span>{JSON.stringify(event)}</code>
           ))}
         </div>
+      </section>
+    </div>
+  );
+}
+
+function ExperienceQuestionnaire({ onClose, customerToken }: { onClose: () => void; customerToken: string }) {
+  const [easeOfUse, setEaseOfUse] = useState<number | null>(null);
+  const [navigation, setNavigation] = useState<number | null>(null);
+  const [accountExperience, setAccountExperience] = useState<number | null>(null);
+  const [checkoutConfidence, setCheckoutConfidence] = useState<number | null>(null);
+  const [improvementArea, setImprovementArea] = useState("");
+  const [likedMost, setLikedMost] = useState("");
+  const [additionalFeedback, setAdditionalFeedback] = useState("");
+  const [allowFollowUp, setAllowFollowUp] = useState(false);
+  const [followUpEmail, setFollowUpEmail] = useState("");
+  const [status, setStatus] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const rating = (label: string, value: number | null, setValue: (value: number) => void) => (
+    <fieldset className="survey-rating">
+      <legend>{label}</legend>
+      <div>
+        {[1, 2, 3, 4, 5].map((option) => (
+          <label key={option}>
+            <input type="radio" name={label} checked={value === option} onChange={() => setValue(option)} />
+            <span>{option}</span>
+          </label>
+        ))}
+      </div>
+      <small>1 = Very poor, 5 = Excellent</small>
+    </fieldset>
+  );
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setStatus("");
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (customerToken) headers.Authorization = `Bearer ${customerToken}`;
+      const response = await apiFetch("/api/experience-feedback", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          ease_of_use: easeOfUse,
+          navigation,
+          account_experience: accountExperience,
+          checkout_confidence: checkoutConfidence,
+          improvement_area: improvementArea,
+          liked_most: likedMost,
+          additional_feedback: additionalFeedback,
+          allow_follow_up: allowFollowUp,
+          follow_up_email: followUpEmail
+        })
+      });
+      const result = await response.json() as { message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Feedback could not be submitted");
+      setStatus(result.message ?? "Thank you.");
+    } catch (caught) {
+      setStatus(caught instanceof Error ? caught.message : "Feedback could not be submitted");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="survey-modal" role="dialog" aria-modal="true" aria-labelledby="survey-title" onMouseDown={(event) => event.stopPropagation()}>
+        <button className="close" onClick={onClose} aria-label="Close survey">×</button>
+        <p className="eyebrow">User experience survey</p>
+        <h2 id="survey-title">Help us improve ShopSmart</h2>
+        <p>Responses are used for service improvement. Personal information is not required.</p>
+        <form onSubmit={submit}>
+          {rating("Overall ease of use", easeOfUse, setEaseOfUse)}
+          {rating("Navigation and finding products", navigation, setNavigation)}
+          {rating("Customer account experience", accountExperience, setAccountExperience)}
+          {rating("Checkout confidence", checkoutConfidence, setCheckoutConfidence)}
+          <label>What area should we improve most?
+            <select value={improvementArea} onChange={(event) => setImprovementArea(event.target.value)}>
+              <option value="">Choose an area</option>
+              <option>Navigation and search</option>
+              <option>Product information</option>
+              <option>Account and sign-in</option>
+              <option>Checkout and payment</option>
+              <option>Order tracking</option>
+              <option>Mobile experience</option>
+              <option>Accessibility</option>
+              <option>Customer support</option>
+            </select>
+          </label>
+          <label>What did you like most?<textarea value={likedMost} onChange={(event) => setLikedMost(event.target.value)} maxLength={500} /></label>
+          <label>Other ideas or issues?<textarea value={additionalFeedback} onChange={(event) => setAdditionalFeedback(event.target.value)} maxLength={2000} /></label>
+          <label className="survey-check"><input type="checkbox" checked={allowFollowUp} onChange={(event) => setAllowFollowUp(event.target.checked)} />You may contact me about this feedback.</label>
+          {allowFollowUp && <label>Email address for follow-up<input type="email" value={followUpEmail} onChange={(event) => setFollowUpEmail(event.target.value)} required /></label>}
+          {status && <p role="status">{status}</p>}
+          <button className="primary" type="submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit feedback"}</button>
+        </form>
       </section>
     </div>
   );
@@ -1025,17 +1131,13 @@ function CustomerAccountPage({
         if (result.error?.includes("Verify your email")) setCanResendVerification(true);
         throw new Error(result.error ?? "Account registration failed");
       }
-      const result = await response.json() as { email: string; verification_email: "sent" | "not_configured" | "failed" | "preview"; verification_link?: string };
+      const result = await response.json() as { email: string; verification_required?: boolean; verification_email?: "sent" | "not_configured" | "failed" | "preview"; verification_link?: string };
       setEmail(result.email);
       setPassword("");
       setMode("login");
-      setCanResendVerification(true);
+      setCanResendVerification(false);
       setVerificationLink(result.verification_link ?? "");
-      setVerificationNotice(result.verification_email === "sent"
-        ? `Account created. Check ${result.email} for a verification link before signing in.`
-        : result.verification_email === "preview"
-          ? "Email is not configured. Use this local development link to verify your account; it expires in 30 minutes."
-          : "Your account was created, but the verification email could not be sent. Configure email delivery before signing in.");
+      setVerificationNotice("Account created. You can sign in now.");
       setRegistration({ fullName: "", email: "", phone: "", password: "", marketing: false, profiling: false });
       setLoading(false);
     } catch (caught: unknown) {

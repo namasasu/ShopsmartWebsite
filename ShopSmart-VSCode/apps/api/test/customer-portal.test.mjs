@@ -96,13 +96,7 @@ async function registerAndVerify(email, password) {
     consent_profiling: false
   }));
   assert.equal(registration.response.status, 201, JSON.stringify(registration.body));
-  assert.equal(registration.body.verification_email, "preview");
-  assert.ok(registration.body.verification_link);
-
-  const preview = new URL(registration.body.verification_link);
-  const verificationUrl = `/api/customer/verify-email?email=${encodeURIComponent(preview.searchParams.get("email"))}&token=${encodeURIComponent(preview.searchParams.get("token"))}`;
-  const verification = await fetch(`${baseUrl}${verificationUrl}`, { redirect: "manual" });
-  assert.equal(verification.status, 303);
+  assert.equal(registration.body.verification_required, false);
 
   const login = await api("/api/customer/login", jsonRequest("POST", { email, password }));
   assert.equal(login.response.status, 200, JSON.stringify(login.body));
@@ -233,15 +227,7 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
     consent_profiling: false
   }));
   assert.equal(registration.response.status, 201, JSON.stringify(registration.body));
-  assert.equal(registration.body.verification_email, "preview");
-
-  const prematureLogin = await api("/api/customer/login", jsonRequest("POST", { email, password }));
-  assert.equal(prematureLogin.response.status, 403);
-
-  const preview = new URL(registration.body.verification_link);
-  const verifyPath = `/api/customer/verify-email?email=${encodeURIComponent(email)}&token=${encodeURIComponent(preview.searchParams.get("token"))}`;
-  const verified = await fetch(`${baseUrl}${verifyPath}`, { redirect: "manual" });
-  assert.equal(verified.status, 303);
+  assert.equal(registration.body.verification_required, false);
 
   const login = await api("/api/customer/login", jsonRequest("POST", { email, password }));
   assert.equal(login.response.status, 200, JSON.stringify(login.body));

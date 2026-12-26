@@ -37,6 +37,16 @@ a { color: inherit; }
 .topbar nav { display: flex; gap: 22px; margin-left: auto; }
 .topbar nav a { text-decoration: none; }
 .topbar nav a:last-child { padding-left: 20px; border-left: 1px solid #ffffff55; color: var(--marigold); font-weight: 800; }
+.survey-button {
+  border: 2px solid var(--marigold);
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--marigold);
+  color: var(--green);
+  font-weight: 900;
+  white-space: nowrap;
+}
+.survey-button:hover { background: #f7cd63; }
 .account-button { border: 0; background: transparent; color: white; font-weight: 800; }
 .cart-button { border: 1px solid #ffffff55; background: transparent; color: white; border-radius: 999px; padding: 8px 14px; }
 .cart-button span { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin-left: 6px; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 800; }
@@ -164,6 +174,25 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .privacy-modal li + li { margin-top: 7px; }
 .privacy-actions { display: grid; gap: 8px; margin-top: 12px; }
 .privacy-actions button { padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--green); font-weight: 800; cursor: pointer; }
+
+.survey-modal {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  padding: 38px;
+  border-radius: 16px;
+  background: #fff;
+  color: var(--ink);
+}
+.survey-modal form { display: grid; gap: 16px; }
+.survey-modal textarea { min-height: 90px; resize: vertical; }
+.survey-rating { border: 0; padding: 0; }
+.survey-rating legend { margin-bottom: 8px; font-weight: 800; }
+.survey-rating div { display: flex; gap: 8px; }
+.survey-rating label { display: grid; justify-items: center; gap: 4px; }
+.survey-rating input { width: auto; }
+.survey-check { display: flex; align-items: center; gap: 8px; }
+.survey-check input { width: auto; }
 
 .support-chat-widget { position: fixed; right: 22px; bottom: 22px; z-index: 18; color: #172a22; }
 .support-chat-launch { display: flex; align-items: center; gap: 9px; padding: 13px 18px; border: 2px solid #fff; border-radius: 999px; background: var(--green); color: #fff; box-shadow: 0 8px 26px #0b201c40; font-weight: 850; }
@@ -353,6 +382,10 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 }
 @media (max-width: 720px) {
   .topbar nav { display: none; }
+  .topbar { gap: 10px; padding-inline: 14px; }
+  .topbar .brand { font-size: 1.05rem; }
+  .survey-button { padding: 7px 9px; font-size: .78rem; }
+  .account-button { font-size: .78rem; }
   .hero { padding-top: 60px; }
   .perks { grid-template-columns: 1fr; }
   .perks span { border: 0; border-bottom: 1px solid var(--border); }
