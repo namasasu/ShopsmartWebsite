@@ -1877,6 +1877,39 @@ app.get("/api/customer/account", (request, response) => {
   });
 });
 
+app.get("/api/customer/data-export", (request, response) => {
+  const customer = getCustomerFromRequest(request);
+  if (!customer) {
+    response.status(401).json({ error: "Customer session is invalid" });
+    return;
+  }
+  const customerOrders = orders.filter((order) => order.customer_id === customer.customer_id);
+  response.json({
+    exported_at: new Date().toISOString(),
+    account: customer,
+    orders: customerOrders.map(publicOrder)
+  });
+});
+
+app.post("/api/customer/privacy-request", (request, response) => {
+  const customer = getCustomerFromRequest(request);
+  if (!customer) {
+    response.status(401).json({ error: "Customer session is invalid" });
+    return;
+  }
+  const requestType = (request.body as { request_type?: unknown }).request_type;
+  if (requestType !== "access" && requestType !== "correction" && requestType !== "deletion") {
+    response.status(400).json({ error: "Choose a valid privacy request" });
+    return;
+  }
+  inventoryStore.createPrivacyRequest(randomUUID(), customer.customer_id, customer.email, requestType);
+  response.status(202).json({
+    message: requestType === "deletion"
+      ? "Your deletion request was received. ShopSmart will verify and process it under its retention obligations."
+      : "Your privacy request was received."
+  });
+});
+
 app.patch("/api/customer/profile", (request, response) => {
   const customer = getCustomerFromRequest(request);
   if (!customer) {

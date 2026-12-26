@@ -126,6 +126,8 @@ export interface CustomerAccountRecord {
   password_salt: string;
   consent_marketing: boolean;
   consent_profiling: boolean;
+  consent_text_version?: string;
+  consent_updated_at?: string;
   created_at: string;
   email_verified_at: string | null;
   verification_token_hash: string | null;
@@ -286,10 +288,20 @@ export class InventoryStore {
         password_salt TEXT NOT NULL,
         consent_marketing INTEGER NOT NULL DEFAULT 0 CHECK (consent_marketing IN (0, 1)),
         consent_profiling INTEGER NOT NULL DEFAULT 0 CHECK (consent_profiling IN (0, 1)),
+        consent_text_version TEXT,
+        consent_updated_at TEXT,
         created_at TEXT NOT NULL,
         email_verified_at TEXT,
         verification_token_hash TEXT,
         verification_expires_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS privacy_requests (
+        request_id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        request_type TEXT NOT NULL CHECK (request_type IN ('access', 'correction', 'deletion')),
+        status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'in_review', 'completed', 'rejected')),
+        created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS support_conversations (
         conversation_id TEXT PRIMARY KEY,
@@ -334,7 +346,9 @@ export class InventoryStore {
     for (const [columnName, declaration] of [
       ["email_verified_at", "TEXT"],
       ["verification_token_hash", "TEXT"],
-      ["verification_expires_at", "TEXT"]
+      ["verification_expires_at", "TEXT"],
+      ["consent_text_version", "TEXT"],
+      ["consent_updated_at", "TEXT"]
     ]) {
       if (!customerAccountColumns.some((column) => column.name === columnName)) {
         this.database.exec(`ALTER TABLE customer_accounts ADD COLUMN ${columnName} ${declaration}`);
@@ -549,10 +563,11 @@ export class InventoryStore {
 
   createCustomerAccount(input: CustomerAccountRecord) {
     this.database.prepare(`
-      INSERT INTO customer_accounts(customer_id, email, name, phone, password_hash, password_salt, consent_marketing, consent_profiling, created_at, email_verified_at, verification_token_hash, verification_expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO customer_accounts(customer_id, email, name, phone, password_hash, password_salt, consent_marketing, consent_profiling, consent_text_version, consent_updated_at, created_at, email_verified_at, verification_token_hash, verification_expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(input.customer_id, input.email, input.name, input.phone, input.password_hash, input.password_salt,
-      input.consent_marketing ? 1 : 0, input.consent_profiling ? 1 : 0, input.created_at,
+      input.consent_marketing ? 1 : 0, input.consent_profiling ? 1 : 0,
+      input.consent_text_version ?? "shopsmart-consent-v1", input.consent_updated_at ?? new Date().toISOString(), input.created_at,
       input.email_verified_at, input.verification_token_hash, input.verification_expires_at);
   }
 
@@ -572,9 +587,10 @@ export class InventoryStore {
 
   updateCustomerAccount(customerId: string, patch: Pick<CustomerAccountRecord, "name" | "phone" | "consent_marketing" | "consent_profiling">) {
     this.database.prepare(`
-      UPDATE customer_accounts SET name = ?, phone = ?, consent_marketing = ?, consent_profiling = ?
+      UPDATE customer_accounts SET name = ?, phone = ?, consent_marketing = ?, consent_profiling = ?,
+        consent_text_version = COALESCE(consent_text_version, 'shopsmart-consent-v1'), consent_updated_at = ?
       WHERE customer_id = ?
-    `).run(patch.name, patch.phone, patch.consent_marketing ? 1 : 0, patch.consent_profiling ? 1 : 0, customerId);
+    `).run(patch.name, patch.phone, patch.consent_marketing ? 1 : 0, patch.consent_profiling ? 1 : 0, new Date().toISOString(), customerId);
     return this.getCustomerAccountById(customerId);
   }
 
@@ -583,6 +599,13 @@ export class InventoryStore {
       UPDATE customer_accounts SET password_hash = ?, password_salt = ?
       WHERE customer_id = ?
     `).run(passwordHash, passwordSalt, customerId);
+  }
+
+  createPrivacyRequest(requestId: string, customerId: string, email: string, requestType: "access" | "correction" | "deletion") {
+    this.database.prepare(`
+      INSERT INTO privacy_requests(request_id, customer_id, email, request_type, status, created_at)
+      VALUES (?, ?, ?, ?, 'received', ?)
+    `).run(requestId, customerId, email, requestType, new Date().toISOString());
   }
 
   private mapCustomerAccount(row: Record<string, unknown>): CustomerAccountRecord {
@@ -595,6 +618,8 @@ export class InventoryStore {
       password_salt: String(row.password_salt),
       consent_marketing: Number(row.consent_marketing) === 1,
       consent_profiling: Number(row.consent_profiling) === 1,
+      consent_text_version: row.consent_text_version ? String(row.consent_text_version) : undefined,
+      consent_updated_at: row.consent_updated_at ? String(row.consent_updated_at) : undefined,
       created_at: String(row.created_at),
       email_verified_at: row.email_verified_at ? String(row.email_verified_at) : null,
       verification_token_hash: row.verification_token_hash ? String(row.verification_token_hash) : null,

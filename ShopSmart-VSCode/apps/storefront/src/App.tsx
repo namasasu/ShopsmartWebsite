@@ -141,6 +141,7 @@ function App() {
   const [formError, setFormError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountReturnToCheckout, setAccountReturnToCheckout] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [accountInitialMode, setAccountInitialMode] = useState<"login" | "register">("login");
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
   const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
@@ -512,7 +513,7 @@ function App() {
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ShopSmart home">
           <span className="brand-mark">S</span>
-          <span>ShopSmart</span>
+          <span>ShopSmart™</span>
         </a>
         <nav aria-label="Primary">
           <a href="#shop">Shop</a>
@@ -678,18 +679,50 @@ function App() {
       <footer>
         <div className="footer-brand">
           <span className="brand-mark">S</span>
-          <div><strong>ShopSmart</strong><small>Everyday essentials, thoughtfully priced.</small></div>
+          <div><strong>ShopSmart™</strong><small>Everyday essentials, thoughtfully priced.</small></div>
         </div>
         <div className="footer-links">
           <a href="#shop">Shop</a>
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
           <button onClick={() => { setAccountReturnToCheckout(false); setAccountOpen(true); }}>My account</button>
+          <button type="button" onClick={() => setPrivacyOpen(true)}>Privacy notice</button>
         </div>
         <div className="footer-meta">
           <span>Portfolio demo · synthetic data</span>
+          <span>Developed by Tatenda Namasasu</span>
         </div>
       </footer>
+
+      {privacyOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setPrivacyOpen(false)}>
+          <section className="privacy-modal" role="dialog" aria-modal="true" aria-labelledby="privacy-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="close" onClick={() => setPrivacyOpen(false)} aria-label="Close privacy notice">×</button>
+            <p className="eyebrow">Privacy and data rights</p>
+            <h2 id="privacy-title">How ShopSmart uses data</h2>
+            <p>ShopSmart uses account and checkout information to create and fulfil orders, provide account services, prevent abuse and meet record-keeping obligations.</p>
+            <h3>Choices</h3>
+            <p>Marketing and profiling consent is optional and can be changed from your account. A consent withdrawal does not affect processing necessary to fulfil existing orders.</p>
+            <h3>Retention and sharing</h3>
+            <p>Data is retained only for stated purposes and applicable legal or operational requirements. Providers may process data on ShopSmart’s behalf; details and cross-border arrangements must be reviewed before real customer use.</p>
+            <h3>Your rights</h3>
+            <p>Depending on applicable law, you may request access, correction or deletion of personal data. Signed-in customers can submit privacy requests from their account. This portfolio notice is not a substitute for review by qualified South African legal counsel or the organisation’s Information Officer.</p>
+            <h3>Before real customer use</h3>
+            <p>These production-readiness items are still required and are not represented by this notice as completed:</p>
+            <ul>
+              <li>Qualified POPIA/legal review and appointment of an Information Officer.</li>
+              <li>A published retention schedule and purpose register.</li>
+              <li>Identity verification for export and deletion requests.</li>
+              <li>Operational handling and tracking of privacy requests.</li>
+              <li>Actual deletion/anonymisation and backup-purge procedures.</li>
+              <li>Vendor, payment, email, support, analytics/cookie and cross-border transfer assessments.</li>
+              <li>Incident/breach and data-subject-request runbooks.</li>
+              <li>Confirmation that personal data is absent from events and logs.</li>
+            </ul>
+            <p><strong>No privacy or legal implementation should be considered complete until these items are verified.</strong></p>
+          </section>
+        </div>
+      )}
 
       <SupportChatWidget defaultName={form.fullName} defaultEmail={form.email} />
 
@@ -851,6 +884,46 @@ function CustomerAccountPage({
   const [editingOrderId, setEditingOrderId] = useState("");
   const [orderEdit, setOrderEdit] = useState<CustomerOrder | null>(null);
   const [newOrderSku, setNewOrderSku] = useState("");
+  const [privacyStatus, setPrivacyStatus] = useState("");
+
+  const exportData = async () => {
+    setPrivacyStatus("");
+    try {
+      const response = await apiFetch("/api/customer/data-export", {
+        headers: { Authorization: `Bearer ${customerToken}` }
+      });
+      if (!response.ok) throw new Error("Your data export could not be prepared");
+      const data = await response.json();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "shopsmart-data-export.json";
+      link.click();
+      URL.revokeObjectURL(url);
+      setPrivacyStatus("Your data export was downloaded.");
+    } catch (caught) {
+      setPrivacyStatus(caught instanceof Error ? caught.message : "The data export failed.");
+    }
+  };
+
+  const submitPrivacyRequest = async (requestType: "access" | "correction" | "deletion") => {
+    setPrivacyStatus("");
+    try {
+      const response = await apiFetch("/api/customer/privacy-request", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${customerToken}`
+        },
+        body: JSON.stringify({ request_type: requestType })
+      });
+      const result = await response.json() as { message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Privacy request could not be submitted");
+      setPrivacyStatus(result.message ?? "Your privacy request was received.");
+    } catch (caught) {
+      setPrivacyStatus(caught instanceof Error ? caught.message : "Privacy request failed.");
+    }
+  };
 
   useEffect(() => {
     if (verifiedEmail) {
@@ -943,7 +1016,8 @@ function CustomerAccountPage({
           phone: registration.phone,
           password: registration.password,
           consent_marketing: registration.marketing,
-          consent_profiling: registration.profiling
+          consent_profiling: registration.profiling,
+          consent_text_version: "shopsmart-consent-v1"
         })
       });
       if (!response.ok) {
@@ -1279,6 +1353,16 @@ function CustomerAccountPage({
                 <p className="eyebrow">Consent choices</p>
                 <span className={account.consent_marketing ? "consent granted" : "consent"}>Marketing · {account.consent_marketing ? "Granted" : "Not granted"}</span>
                 <span className={account.consent_profiling ? "consent granted" : "consent"}>Profiling · {account.consent_profiling ? "Granted" : "Not granted"}</span>
+              </article>
+              <article>
+                <p className="eyebrow">Privacy rights</p>
+                <p>Download a copy of your account and order data, or submit an access/correction/deletion request.</p>
+                <div className="privacy-actions">
+                  <button type="button" onClick={() => void exportData()}>Download my data</button>
+                  <button type="button" onClick={() => void submitPrivacyRequest("correction")}>Request correction</button>
+                  <button type="button" onClick={() => void submitPrivacyRequest("deletion")}>Request deletion</button>
+                </div>
+                {privacyStatus && <p role="status">{privacyStatus}</p>}
               </article>
             </aside>
           </div>
