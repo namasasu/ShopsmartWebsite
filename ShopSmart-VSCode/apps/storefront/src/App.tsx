@@ -140,6 +140,7 @@ function App() {
   const [feedStatus, setFeedStatus] = useState("Ready");
   const [formError, setFormError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountReturnToCheckout, setAccountReturnToCheckout] = useState(false);
   const [accountInitialMode, setAccountInitialMode] = useState<"login" | "register">("login");
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
   const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
@@ -396,6 +397,7 @@ function App() {
     if (cart.length === 0) return;
     if (!customerToken) {
       setAccountInitialMode("register");
+      setAccountReturnToCheckout(true);
       setAccountOpen(true);
       setDrawerOpen(false);
       return;
@@ -446,6 +448,7 @@ function App() {
       sessionStorage.removeItem("shopsmart_customer_token");
       setCustomerAccount(null);
       setAccountInitialMode("login");
+      setAccountReturnToCheckout(true);
       setAccountOpen(true);
       setDrawerOpen(false);
       setFormError("Please sign in to place an order.");
@@ -516,7 +519,7 @@ function App() {
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
         </nav>
-        <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountOpen(true); }}>Account</button>
+        <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountReturnToCheckout(false); setAccountOpen(true); }}>Account</button>
         <button className="cart-button" onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
           Cart <span>{cartCount}</span>
         </button>
@@ -532,9 +535,12 @@ function App() {
           setCustomerToken={setCustomerToken}
           initialMode={accountInitialMode}
           onAuthenticated={() => {
-            setAccountOpen(false);
-            setStep("checkout");
-            setDrawerOpen(true);
+            if (accountReturnToCheckout) {
+              setAccountOpen(false);
+              setStep("checkout");
+              setDrawerOpen(true);
+              setAccountReturnToCheckout(false);
+            }
           }}
           onClose={() => setAccountOpen(false)}
         />
@@ -678,7 +684,7 @@ function App() {
           <a href="#shop">Shop</a>
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
-          <button onClick={() => setAccountOpen(true)}>My account</button>
+          <button onClick={() => { setAccountReturnToCheckout(false); setAccountOpen(true); }}>My account</button>
         </div>
         <div className="footer-meta">
           <span>Portfolio demo · synthetic data</span>
