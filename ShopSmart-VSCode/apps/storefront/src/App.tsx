@@ -906,34 +906,45 @@ function ExperienceQuestionnaire({ onClose, customerToken }: { onClose: () => vo
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <section className="survey-modal" role="dialog" aria-modal="true" aria-labelledby="survey-title" onMouseDown={(event) => event.stopPropagation()}>
-        <button className="close" onClick={onClose} aria-label="Close survey">×</button>
-        <p className="eyebrow">User experience survey</p>
-        <h2 id="survey-title">Help us improve ShopSmart</h2>
-        <p>Responses are used for service improvement. Personal information is not required.</p>
+        <header className="survey-modal-header">
+          <div>
+            <p className="eyebrow">User experience survey</p>
+            <h2 id="survey-title">Help us improve ShopSmart</h2>
+            <p>Responses are used for service improvement. Personal information is not required.</p>
+          </div>
+          <button className="close" onClick={onClose} aria-label="Close survey">×</button>
+        </header>
         <form onSubmit={submit}>
-          {rating("Overall ease of use", easeOfUse, setEaseOfUse)}
-          {rating("Navigation and finding products", navigation, setNavigation)}
-          {rating("Customer account experience", accountExperience, setAccountExperience)}
-          {rating("Checkout confidence", checkoutConfidence, setCheckoutConfidence)}
-          <label>What area should we improve most?
-            <select value={improvementArea} onChange={(event) => setImprovementArea(event.target.value)}>
-              <option value="">Choose an area</option>
-              <option>Navigation and search</option>
-              <option>Product information</option>
-              <option>Account and sign-in</option>
-              <option>Checkout and payment</option>
-              <option>Order tracking</option>
-              <option>Mobile experience</option>
-              <option>Accessibility</option>
-              <option>Customer support</option>
-            </select>
-          </label>
-          <label>What did you like most?<textarea value={likedMost} onChange={(event) => setLikedMost(event.target.value)} maxLength={500} /></label>
-          <label>Other ideas or issues?<textarea value={additionalFeedback} onChange={(event) => setAdditionalFeedback(event.target.value)} maxLength={2000} /></label>
+          <div className="survey-ratings-grid">
+            {rating("Overall ease of use", easeOfUse, setEaseOfUse)}
+            {rating("Navigation and finding products", navigation, setNavigation)}
+            {rating("Customer account experience", accountExperience, setAccountExperience)}
+            {rating("Checkout confidence", checkoutConfidence, setCheckoutConfidence)}
+          </div>
+          <div className="survey-fields-grid">
+            <label className="survey-field survey-field-wide">What area should we improve most?
+              <select value={improvementArea} onChange={(event) => setImprovementArea(event.target.value)}>
+                <option value="">Choose an area</option>
+                <option>Navigation and search</option>
+                <option>Product information</option>
+                <option>Account and sign-in</option>
+                <option>Checkout and payment</option>
+                <option>Order tracking</option>
+                <option>Mobile experience</option>
+                <option>Accessibility</option>
+                <option>Customer support</option>
+              </select>
+            </label>
+            <label className="survey-field">What did you like most?<textarea value={likedMost} onChange={(event) => setLikedMost(event.target.value)} maxLength={500} /></label>
+            <label className="survey-field">Other ideas or issues?<textarea value={additionalFeedback} onChange={(event) => setAdditionalFeedback(event.target.value)} maxLength={2000} /></label>
+          </div>
           <label className="survey-check"><input type="checkbox" checked={allowFollowUp} onChange={(event) => setAllowFollowUp(event.target.checked)} />You may contact me about this feedback.</label>
-          {allowFollowUp && <label>Email address for follow-up<input type="email" value={followUpEmail} onChange={(event) => setFollowUpEmail(event.target.value)} required /></label>}
-          {status && <p role="status">{status}</p>}
-          <button className="primary" type="submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit feedback"}</button>
+          {allowFollowUp && <label className="survey-field survey-follow-up">Email address for follow-up<input type="email" value={followUpEmail} onChange={(event) => setFollowUpEmail(event.target.value)} required /></label>}
+          {status && <p className="survey-status" role="status">{status}</p>}
+          <div className="survey-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button className="primary" type="submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit feedback"}</button>
+          </div>
         </form>
       </section>
     </div>

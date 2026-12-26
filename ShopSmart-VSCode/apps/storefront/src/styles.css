@@ -176,23 +176,76 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .privacy-actions button { padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--green); font-weight: 800; cursor: pointer; }
 
 .survey-modal {
-  width: min(720px, calc(100vw - 32px));
+  width: min(860px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow: auto;
-  padding: 38px;
+  padding: 0;
   border-radius: 16px;
-  background: #fff;
-  color: var(--ink);
+  background: #ffffff;
+  color: #17372f;
+  box-shadow: 0 24px 80px #09140f66;
 }
-.survey-modal form { display: grid; gap: 16px; }
+.survey-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px 32px 22px;
+  border-bottom: 1px solid #dce4df;
+  background: #173f35;
+}
+.survey-modal-header h2 { margin: 4px 0 6px; color: #ffffff; }
+.survey-modal-header p { margin: 0; color: #dce8dd; }
+.survey-modal-header .eyebrow { color: #ffc45c; }
+.survey-modal-header .close { position: static; flex: 0 0 auto; width: 38px; height: 38px; color: #ffffff; background: #ffffff22; border: 1px solid #ffffff55; border-radius: 50%; }
+.survey-modal form { display: grid; gap: 20px; padding: 28px 32px 32px; }
+.survey-ratings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.survey-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.survey-field-wide { grid-column: 1 / -1; }
+.survey-field { display: grid; gap: 8px; font-weight: 800; }
+.survey-follow-up { max-width: 420px; }
+.survey-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.survey-actions button { min-height: 42px; }
+.survey-actions button[type="button"] { border: 1px solid #9aaaa1; border-radius: 7px; background: #ffffff; color: #17372f; padding: 9px 16px; font-weight: 800; }
+.survey-status { padding: 10px 12px; border-radius: 7px; background: #eef6f1; }
+.survey-modal h2,
+.survey-modal h3,
+.survey-modal p,
+.survey-modal label,
+.survey-modal legend,
+.survey-modal small { color: #17372f; }
+.survey-modal .eyebrow { color: #2f7a62; }
+.survey-modal textarea,
+.survey-modal input,
+.survey-modal select {
+  color: #17372f;
+  background: #ffffff;
+  -webkit-text-fill-color: #17372f;
+  border: 1px solid #9aaaa1;
+}
 .survey-modal textarea { min-height: 90px; resize: vertical; }
-.survey-rating { border: 0; padding: 0; }
-.survey-rating legend { margin-bottom: 8px; font-weight: 800; }
-.survey-rating div { display: flex; gap: 8px; }
-.survey-rating label { display: grid; justify-items: center; gap: 4px; }
+.survey-modal input::placeholder,
+.survey-modal textarea::placeholder { color: #66756e; opacity: 1; }
+.survey-modal .close { color: #17372f; background: #eef3ef; }
+.survey-modal .primary { color: #ffffff; }
+.survey-rating { border: 1px solid #d4ddd6; border-radius: 10px; padding: 14px; background: #f8faf8; color: #17372f; }
+.survey-rating legend { margin-bottom: 8px; font-weight: 800; color: #17372f; }
+.survey-rating div { display: flex; justify-content: space-between; gap: 8px; }
+.survey-rating label { display: grid; justify-items: center; gap: 4px; color: #17372f; }
 .survey-rating input { width: auto; }
-.survey-check { display: flex; align-items: center; gap: 8px; }
+.survey-rating small { color: #66756e; }
+.survey-check { display: flex; align-items: center; gap: 8px; color: #17372f; }
 .survey-check input { width: auto; }
+
+@media (max-width: 720px) {
+  .survey-modal { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .survey-modal-header { padding: 22px 20px 18px; }
+  .survey-modal form { padding: 22px 20px 24px; }
+  .survey-ratings-grid,
+  .survey-fields-grid { grid-template-columns: 1fr; }
+  .survey-field-wide { grid-column: auto; }
+  .survey-actions { display: grid; grid-template-columns: 1fr 1fr; }
+}
 
 .support-chat-widget { position: fixed; right: 22px; bottom: 22px; z-index: 18; color: #172a22; }
 .support-chat-launch { display: flex; align-items: center; gap: 9px; padding: 13px 18px; border: 2px solid #fff; border-radius: 999px; background: var(--green); color: #fff; box-shadow: 0 8px 26px #0b201c40; font-weight: 850; }
