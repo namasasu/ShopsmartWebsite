@@ -464,10 +464,12 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
   body, .feed { background: #13231d; }
   .hero-deal, .promise-grid article, .about-section, .delivery-address { color: #111; }
   .about-copy .lede, .promise-grid p { color: #53625d; }
-  .product-card, .tile, .quick-view, .drawer, .cart-line, .drawer input, .drawer select { background: #6ac7ad; color: var(--ink); }
+  .product-card, .tile, .quick-view, .drawer, .drawer input, .drawer select { background: #6ac7ad; color: var(--ink); }
   .name-button { color: #fff; }
   .quick-view .eyebrow { color: var(--marigold); }
   .drawer { background: #fffaf2; color: #111; }
+  .cart-line { background: #fffaf2; color: #111; }
+  .cart-line small { color: #53625d; }
   .drawer input:not([type="checkbox"]), .drawer select { background: #fff; color: #111; -webkit-text-fill-color: #111; }
   .drawer option { color: #111; }
   .add-button, .filters button { background: #1b3027; color: var(--ink); }
