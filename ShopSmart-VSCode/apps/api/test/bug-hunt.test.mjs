@@ -17,6 +17,7 @@ let baseUrl;
 let processOutput = "";
 let apiPort;
 let apiEnvironment;
+let customerToken;
 
 async function freePort() {
   const listener = createServer();
@@ -89,13 +90,28 @@ function availableAt(balances, sku) {
   return b.available;
 }
 
-async function placeOrder(lines, deliveryMethod = "standard", email = `bug-${Date.now()}@example.test`) {
+async function placeOrder(lines, deliveryMethod = "standard", customerToken, email = `bug-${Date.now()}@example.test`) {
   return api("/api/orders", jsonRequest("POST", {
     lines, delivery_method: deliveryMethod, province: "Gauteng",
     full_name: "Bug Hunter", email, country_code: "+27", phone: "82 555 0101",
     address_line1: "1 Bug Street", address_line2: "", city: "Johannesburg", postal_code: "2000",
     consent_marketing: false, consent_profiling: false
+  }, customerToken));
+}
+
+async function registerCustomer(email = `customer-${Date.now()}@example.test`, password = "CustomerPassword2026!") {
+  const registration = await api("/api/customer/register", jsonRequest("POST", {
+    full_name: "Bug Hunter Customer",
+    email,
+    phone: "+27 82 555 0101",
+    password,
+    consent_marketing: false,
+    consent_profiling: false
   }));
+  assert.equal(registration.response.status, 201, JSON.stringify(registration.body));
+  const login = await api("/api/customer/login", jsonRequest("POST", { email, password }));
+  assert.equal(login.response.status, 200, JSON.stringify(login.body));
+  return login.body.token;
 }
 
 async function receiveStock(token, sku, quantity) {
@@ -122,6 +138,7 @@ before(async () => {
   delete apiEnvironment.SHOPSMART_EMAIL_FROM;
   startApi();
   await waitForApi();
+  customerToken = await registerCustomer();
 });
 
 after(async () => {
@@ -130,14 +147,14 @@ after(async () => {
 });
 
 test("order creation rejects unknown SKU", async () => {
-  const result = await placeOrder([{ sku: "DOES-NOT-EXIST", quantity: 1 }]);
+  const result = await placeOrder([{ sku: "DOES-NOT-EXIST", quantity: 1 }], "standard", customerToken);
   assert.equal(result.response.status, 400);
 });
 
 test("order creation rejects quantity zero", async () => {
   const products = await api("/api/products");
   const sku = products.body[0].sku;
-  const result = await placeOrder([{ sku, quantity: 0 }]);
+  const result = await placeOrder([{ sku, quantity: 0 }], "standard", customerToken);
   assert.equal(result.response.status, 400);
 });
 
@@ -150,21 +167,21 @@ test("delivery fee is free for collect, subtotal >= 500, and standard under 500"
   await receiveStock(token, cheapSku, 10);
   await receiveStock(token, expensiveSku, 10);
 
-  const cheapResult = await placeOrder([{ sku: cheapSku, quantity: 1 }], "standard");
+  const cheapResult = await placeOrder([{ sku: cheapSku, quantity: 1 }], "standard", customerToken);
   assert.equal(cheapResult.response.status, 201, JSON.stringify(cheapResult.body));
   const cheapOrder = (await api("/api/admin/orders", {
     headers: { Authorization: `Bearer ${token}` }
   })).body.find((o) => o.order_id === cheapResult.body.order_id);
   assert.equal(cheapOrder.delivery_fee, 59.99, "standard under 500 should charge delivery");
 
-  const collectResult = await placeOrder([{ sku: cheapSku, quantity: 1 }], "collect");
+  const collectResult = await placeOrder([{ sku: cheapSku, quantity: 1 }], "collect", customerToken);
   assert.equal(collectResult.response.status, 201, JSON.stringify(collectResult.body));
   const collectOrder = (await api("/api/admin/orders", {
     headers: { Authorization: `Bearer ${token}` }
   })).body.find((o) => o.order_id === collectResult.body.order_id);
   assert.equal(collectOrder.delivery_fee, 0, "collect should be free");
 
-  const expensiveResult = await placeOrder([{ sku: expensiveSku, quantity: 2 }], "standard");
+  const expensiveResult = await placeOrder([{ sku: expensiveSku, quantity: 2 }], "standard", customerToken);
   assert.equal(expensiveResult.response.status, 201, JSON.stringify(expensiveResult.body));
   const expensiveOrder = (await api("/api/admin/orders", {
     headers: { Authorization: `Bearer ${token}` }
@@ -182,7 +199,7 @@ test("placing an order reserves stock; cancelling releases it", async () => {
   const before = await api("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } });
   const beforeAvailable = availableAt(before.body, sku);
 
-  const placed = await placeOrder([{ sku, quantity: 5 }], "collect");
+  const placed = await placeOrder([{ sku, quantity: 5 }], "collect", customerToken);
   assert.equal(placed.response.status, 201, JSON.stringify(placed.body));
 
   const afterPlace = await api("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } });
@@ -205,7 +222,7 @@ test("quantity above available stock is rejected with 409", async () => {
   const sku = products.body[0].sku;
 
   await receiveStock(token, sku, 2);
-  const result = await placeOrder([{ sku, quantity: 999999 }], "collect");
+  const result = await placeOrder([{ sku, quantity: 999999 }], "collect", customerToken);
   assert.equal(result.response.status, 409, "insufficient stock should return 409");
 });
 
@@ -294,7 +311,7 @@ test("admin staff with catalogue:view cannot access customers endpoint", async (
 
 test("PayFast tampered signature is rejected", async () => {
   const products = await api("/api/products");
-  const placed = await placeOrder([{ sku: products.body[0].sku, quantity: 1 }], "collect");
+  const placed = await placeOrder([{ sku: products.body[0].sku, quantity: 1 }], "collect", customerToken);
   assert.equal(placed.response.status, 201);
 
   const notification = {

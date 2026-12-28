@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { InventoryError, InventoryStore, type AdminUserRecord, type SupportConversationRecord, type SupportMessageRecord } from "./inventory-store.ts";
 import { createPayFastSignature, isValidPayFastSignature, type PayFastFields } from "./payfast.ts";
 import { AiSupportAgent } from "./ai-agent.ts";
+import { isKiloConfigured } from "./kilo-gateway.ts";
 
 try {
   process.loadEnvFile(fileURLToPath(new URL("../../../.env", import.meta.url)));
@@ -2031,6 +2032,63 @@ app.post("/api/experience-feedback", (request, response) => {
     followUpEmail
   });
   response.status(201).json({ message: "Thank you. Your feedback has been recorded." });
+});
+
+app.post("/api/ai/generate-description", requireAdmin, requirePermission("catalogue:manage"), async (request, response) => {
+  if (!isKiloConfigured()) {
+    response.status(503).json({ error: "AI features are not configured. Set KILO_API_KEY." });
+    return;
+  }
+  const body = request.body as { name?: string; category?: string; subcategory?: string };
+  const name = body.name?.trim();
+  if (!name) {
+    response.status(400).json({ error: "Product name is required" });
+    return;
+  }
+  try {
+    const { kiloChat } = await import("./kilo-gateway.ts");
+    const result = await kiloChat([
+      { role: "system", content: "You are a product copywriter for ShopSmart, a South African retail store. Write a compelling, concise product description (2-4 sentences) for the given product. Include key features and benefits. Do not make up specifications." },
+      { role: "user", content: `Product: ${name}\nCategory: ${body.category ?? "General"}\nSubcategory: ${body.subcategory ?? "None"}` }
+    ]);
+    const description = result.choices[0]?.message?.content ?? "";
+    response.json({ description });
+  } catch (error) {
+    response.status(500).json({ error: error instanceof Error ? error.message : "AI description generation failed" });
+  }
+});
+
+app.get("/api/ai/search", async (request, response) => {
+  const query = typeof request.query.q === "string" ? request.query.q.trim() : "";
+  if (!query) {
+    response.status(400).json({ error: "Search query is required" });
+    return;
+  }
+  const terms = query.toLowerCase().split(/\s+/);
+  const keywordResults = products.filter(p => p.status === "Active" && terms.some(t =>
+    p.name.toLowerCase().includes(t) || p.category.toLowerCase().includes(t) ||
+    (p.subcategory?.toLowerCase().includes(t) ?? false) || p.sku.toLowerCase().includes(t)
+  )).slice(0, 10);
+
+  if (!isKiloConfigured()) {
+    response.json({ products: keywordResults, ai: false });
+    return;
+  }
+  try {
+    const { kiloChat } = await import("./kilo-gateway.ts");
+    const productList = products.filter(p => p.status === "Active").map(p => `${p.sku}: ${p.name} (${p.category}) - ${p.description.slice(0, 80)}`).join("\n");
+    const result = await kiloChat([
+      { role: "system", content: `You are a search assistant for ShopSmart. Given a user query and a product catalogue, return the SKUs of the most relevant products (up to 8), as a JSON array of strings. Only return the JSON array, nothing else.\n\nCatalogue:\n${productList}` },
+      { role: "user", content: query }
+    ]);
+    const text = result.choices[0]?.message?.content ?? "[]";
+    const match = text.match(/\[[\s\S]*\]/);
+    const skus = match ? (JSON.parse(match[0]) as string[]) : [];
+    const matchedProducts = skus.map(sku => products.find(p => p.sku === sku)).filter(Boolean);
+    response.json({ products: matchedProducts.length > 0 ? matchedProducts : keywordResults, ai: true });
+  } catch {
+    response.json({ products: keywordResults, ai: false });
+  }
 });
 
 app.patch("/api/customer/profile", (request, response) => {

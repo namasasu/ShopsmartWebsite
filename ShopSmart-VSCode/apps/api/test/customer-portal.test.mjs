@@ -168,6 +168,21 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
   const email = `portal-${Date.now()}@example.test`;
   const password = "Customer Portal Password 2026!";
 
+  const registration = await api("/api/customer/register", jsonRequest("POST", {
+    full_name: "Portal Test Customer",
+    email,
+    phone: "+27 82 555 0101",
+    password,
+    consent_marketing: false,
+    consent_profiling: false
+  }));
+  assert.equal(registration.response.status, 201, JSON.stringify(registration.body));
+  assert.equal(registration.body.verification_required, false);
+
+  const login = await api("/api/customer/login", jsonRequest("POST", { email, password }));
+  assert.equal(login.response.status, 200, JSON.stringify(login.body));
+  const token = login.body.token;
+
   const placed = await api("/api/orders", jsonRequest("POST", {
     lines: [{ sku: product.sku, quantity: 1 }],
     delivery_method: "standard",
@@ -182,7 +197,7 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
     postal_code: "2000",
     consent_marketing: false,
     consent_profiling: false
-  }));
+  }, token));
   assert.equal(placed.response.status, 201, JSON.stringify(placed.body));
   const orderId = placed.body.order_id;
   assert.equal(placed.body.payment_status, "pending");
@@ -218,24 +233,9 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
   });
   assert.equal(tampered.response.status, 400);
 
-  const registration = await api("/api/customer/register", jsonRequest("POST", {
-    full_name: "Portal Test Customer",
-    email,
-    phone: "+27 82 555 0101",
-    password,
-    consent_marketing: false,
-    consent_profiling: false
-  }));
-  assert.equal(registration.response.status, 201, JSON.stringify(registration.body));
-  assert.equal(registration.body.verification_required, false);
-
-  const login = await api("/api/customer/login", jsonRequest("POST", { email, password }));
-  assert.equal(login.response.status, 200, JSON.stringify(login.body));
-  const token = login.body.token;
-
   const account = await api("/api/customer/account", { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(account.response.status, 200);
-  assert.equal(account.body.orders.length, 1, "registering with the checkout email should link the guest order");
+  assert.equal(account.body.orders.length, 1, "order should be linked to the customer account");
   assert.equal(account.body.orders[0].order_id, orderId);
   assert.equal("payment_status_token_hash" in account.body.orders[0], false, "private payment return token hashes must not leave the API");
 

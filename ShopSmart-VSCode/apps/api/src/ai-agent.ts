@@ -1,5 +1,6 @@
 import { InventoryStore, type StoredOrder, type Product, type SupportMessageRecord, type AiAgentConfig, type AiConversationState } from "./inventory-store.ts";
 import { createHash } from "node:crypto";
+import { isKiloConfigured, kiloChat, type KiloMessage, type KiloTool } from "./kilo-gateway.ts";
 
 interface AiToolResult {
   success: boolean;
@@ -118,6 +119,143 @@ export class AiSupportAgent {
     message: string,
     context: string,
     config: AiAgentConfig,
+    conversationId: string
+  ): Promise<{ text: string; contextSummary: string; escalate: boolean } | null> {
+    if (isKiloConfigured()) {
+      try {
+        return await this.generateLlmResponse(message, context, conversationId);
+      } catch (error) {
+        console.error("Kilo Gateway error, falling back to rule-based:", error);
+      }
+    }
+    return this.generateRuleBasedResponse(message, context, conversationId);
+  }
+
+  private async generateLlmResponse(
+    message: string,
+    context: string,
+    conversationId: string
+  ): Promise<{ text: string; contextSummary: string; escalate: boolean } | null> {
+    const tools: KiloTool[] = [
+      {
+        type: "function",
+        function: {
+          name: "lookup_order",
+          description: "Look up an order by its order ID (format: SSXXXXXX-XXXXX)",
+          parameters: {
+            type: "object",
+            properties: {
+              order_id: { type: "string", description: "The order ID to look up" }
+            },
+            required: ["order_id"]
+          }
+        }
+      },
+      {
+        type: "function",
+        function: {
+          name: "search_products",
+          description: "Search the product catalogue by keyword",
+          parameters: {
+            type: "object",
+            properties: {
+              query: { type: "string", description: "Search query" }
+            },
+            required: ["query"]
+          }
+        }
+      },
+      {
+        type: "function",
+        function: {
+          name: "escalate_to_human",
+          description: "Escalate the conversation to a human agent",
+          parameters: {
+            type: "object",
+            properties: {
+              reason: { type: "string", description: "Reason for escalation" }
+            },
+            required: ["reason"]
+          }
+        }
+      }
+    ];
+
+    const systemPrompt = `You are ShopSmart's AI customer support assistant. You help customers with orders, products, delivery, returns, and account questions. Be helpful, concise, and friendly. Use the available tools when needed. If you cannot help, offer to escalate to a human agent.
+
+ShopSmart offers:
+- Standard delivery: R59.99, free over R500
+- Click & collect from participating stores
+- PayFast payments (card, EFT, instant EFT)
+- 30-day returns for unused items in original packaging
+- Refunds within 5-10 business days
+
+Current customer context:
+${context}`;
+
+    const messages: KiloMessage[] = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: message }
+    ];
+
+    let escalate = false;
+    const toolResults: string[] = [];
+
+    // First call - may include tool calls
+    const response = await kiloChat(messages, tools);
+    const choice = response.choices[0];
+    if (!choice) return null;
+
+    if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
+      messages.push(choice.message as KiloMessage);
+
+      for (const toolCall of choice.message.tool_calls) {
+        const args = JSON.parse(toolCall.function.arguments);
+        let result: string;
+
+        if (toolCall.function.name === "lookup_order") {
+          const lookup = await this.lookupOrder(args.order_id);
+          result = lookup.message;
+        } else if (toolCall.function.name === "search_products") {
+          const search = await this.searchProducts(args.query);
+          result = search.message;
+        } else if (toolCall.function.name === "escalate_to_human") {
+          escalate = true;
+          result = "Escalating to human agent.";
+        } else {
+          result = "Unknown tool.";
+        }
+
+        toolResults.push(result);
+        messages.push({
+          role: "tool",
+          content: result,
+          tool_call_id: toolCall.id
+        });
+      }
+
+      // Second call with tool results
+      const finalResponse = await kiloChat(messages, tools);
+      const finalChoice = finalResponse.choices[0];
+      if (!finalChoice) return null;
+
+      return {
+        text: finalChoice.message.content || "I couldn't generate a response.",
+        contextSummary: toolResults.join("; ") || "LLM response",
+        escalate
+      };
+    }
+
+    return {
+      text: choice.message.content || "I'm not sure how to help with that.",
+      contextSummary: "LLM response",
+      escalate: false
+    };
+  }
+
+  private async generateRuleBasedResponse(
+    message: string,
+    context: string,
     conversationId: string
   ): Promise<{ text: string; contextSummary: string; escalate: boolean } | null> {
     const matched = this.matchFaq(message);

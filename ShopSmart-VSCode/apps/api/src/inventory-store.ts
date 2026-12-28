@@ -721,7 +721,7 @@ export class InventoryStore {
       INSERT INTO support_conversations(
         conversation_id, customer_id, customer_name, customer_email, access_token_hash,
         status, lifecycle_status, category, priority, assigned_admin_id, due_at, resolved_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(input.conversation_id, input.customer_id, input.customer_name, input.customer_email,
       input.access_token_hash, input.status, input.lifecycle_status, input.category, input.priority,
       input.assigned_admin_id, input.due_at, input.resolved_at, input.created_at, input.updated_at);
