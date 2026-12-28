@@ -19,7 +19,7 @@ services:
       - key: SHOPSMART_STOREFRONT_URL
         value: https://shopsmart-storefront.onrender.com
       - key: SHOPSMART_PUBLIC_API_URL
-        value: https://shopsmart-api.onrender.com
+        value: https://shopsmart-api-pr60.onrender.com
       - key: PAYFAST_ENABLED
         value: "false"
 
@@ -31,7 +31,7 @@ services:
     staticPublishPath: apps/storefront/dist
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://shopsmart-api.onrender.com
+        value: https://shopsmart-api-pr60.onrender.com
     routes:
       - type: rewrite
         source: /*
@@ -45,7 +45,7 @@ services:
     staticPublishPath: apps/admin/dist
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://shopsmart-api.onrender.com
+        value: https://shopsmart-api-pr60.onrender.com
     routes:
       - type: rewrite
         source: /*

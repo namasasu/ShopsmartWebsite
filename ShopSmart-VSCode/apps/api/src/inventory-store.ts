@@ -141,7 +141,12 @@ export interface SupportConversationRecord {
   customer_email: string;
   access_token_hash: string;
   status: "open" | "resolved";
+  lifecycle_status: "New" | "Open" | "Pending customer" | "Escalated" | "Resolved" | "Closed";
+  category: "payment_issue" | "privacy_complaint" | "return_refund" | "general";
+  priority: "Urgent" | "High" | "Normal" | "Low";
   assigned_admin_id: string | null;
+  due_at: string | null;
+  resolved_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -169,6 +174,15 @@ export interface AiConversationState {
   status: "active" | "escalated" | "closed";
   last_ai_response_at: string | null;
   context_summary: string | null;
+}
+
+export interface PrivacyRequestRecord {
+  request_id: string;
+  customer_id: string;
+  email: string;
+  request_type: "access" | "correction" | "deletion";
+  status: "received" | "in_review" | "completed" | "rejected";
+  created_at: string;
 }
 
 export class InventoryError extends Error {
@@ -325,6 +339,11 @@ export class InventoryStore {
         access_token_hash TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
         assigned_admin_id TEXT,
+        lifecycle_status TEXT NOT NULL DEFAULT 'New',
+        category TEXT NOT NULL DEFAULT 'general',
+        priority TEXT NOT NULL DEFAULT 'Normal',
+        due_at TEXT,
+        resolved_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -366,6 +385,18 @@ export class InventoryStore {
     ]) {
       if (!customerAccountColumns.some((column) => column.name === columnName)) {
         this.database.exec(`ALTER TABLE customer_accounts ADD COLUMN ${columnName} ${declaration}`);
+      }
+    }
+    const supportConversationColumns = this.database.prepare("PRAGMA table_info(support_conversations)").all() as Array<{ name: string }>;
+    for (const [columnName, declaration] of [
+      ["lifecycle_status", "TEXT NOT NULL DEFAULT 'New'"],
+      ["category", "TEXT NOT NULL DEFAULT 'general'"],
+      ["priority", "TEXT NOT NULL DEFAULT 'Normal'"],
+      ["due_at", "TEXT"],
+      ["resolved_at", "TEXT"]
+    ]) {
+      if (!supportConversationColumns.some((column) => column.name === columnName)) {
+        this.database.exec(`ALTER TABLE support_conversations ADD COLUMN ${columnName} ${declaration}`);
       }
     }
     this.database.prepare(`
@@ -622,6 +653,27 @@ export class InventoryStore {
     `).run(requestId, customerId, email, requestType, new Date().toISOString());
   }
 
+  listPrivacyRequests(): PrivacyRequestRecord[] {
+    return this.database.prepare(`
+      SELECT * FROM privacy_requests ORDER BY created_at DESC
+    `).all().map((row) => {
+      const record = row as Record<string, unknown>;
+      return {
+        request_id: String(record.request_id),
+        customer_id: String(record.customer_id),
+        email: String(record.email),
+        request_type: String(record.request_type) as PrivacyRequestRecord["request_type"],
+        status: String(record.status) as PrivacyRequestRecord["status"],
+        created_at: String(record.created_at)
+      };
+    });
+  }
+
+  updatePrivacyRequest(requestId: string, status: PrivacyRequestRecord["status"]) {
+    this.database.prepare("UPDATE privacy_requests SET status = ? WHERE request_id = ?").run(status, requestId);
+    return this.database.prepare("SELECT * FROM privacy_requests WHERE request_id = ?").get(requestId) as Record<string, unknown> | undefined;
+  }
+
   createExperienceResponse(input: {
     responseId: string;
     customerId: string | null;
@@ -668,10 +720,11 @@ export class InventoryStore {
     this.database.prepare(`
       INSERT INTO support_conversations(
         conversation_id, customer_id, customer_name, customer_email, access_token_hash,
-        status, assigned_admin_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        status, lifecycle_status, category, priority, assigned_admin_id, due_at, resolved_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(input.conversation_id, input.customer_id, input.customer_name, input.customer_email,
-      input.access_token_hash, input.status, input.assigned_admin_id, input.created_at, input.updated_at);
+      input.access_token_hash, input.status, input.lifecycle_status, input.category, input.priority,
+      input.assigned_admin_id, input.due_at, input.resolved_at, input.created_at, input.updated_at);
     return this.getSupportConversation(input.conversation_id);
   }
 
@@ -795,14 +848,26 @@ Be concise, friendly, and professional. If you cannot help, escalate to a human 
     return message;
   }
 
-  updateSupportConversation(conversationId: string, patch: { status?: "open" | "resolved"; assigned_admin_id?: string | null }) {
+  updateSupportConversation(conversationId: string, patch: {
+    status?: "open" | "resolved";
+    lifecycle_status?: SupportConversationRecord["lifecycle_status"];
+    category?: SupportConversationRecord["category"];
+    priority?: SupportConversationRecord["priority"];
+    assigned_admin_id?: string | null;
+  }) {
     const current = this.getSupportConversation(conversationId);
     if (!current) return undefined;
     const status = patch.status ?? current.status;
+    const lifecycleStatus = patch.lifecycle_status ?? current.lifecycle_status;
+    const category = patch.category ?? current.category;
+    const priority = patch.priority ?? current.priority;
     const assignedAdminId = patch.assigned_admin_id === undefined ? current.assigned_admin_id : patch.assigned_admin_id;
+    const now = new Date().toISOString();
+    const resolvedAt = status === "resolved" ? (current.resolved_at ?? now) : null;
     this.database.prepare(`
-      UPDATE support_conversations SET status = ?, assigned_admin_id = ?, updated_at = ? WHERE conversation_id = ?
-    `).run(status, assignedAdminId, new Date().toISOString(), conversationId);
+      UPDATE support_conversations SET status = ?, lifecycle_status = ?, category = ?, priority = ?,
+        assigned_admin_id = ?, resolved_at = ?, updated_at = ? WHERE conversation_id = ?
+    `).run(status, lifecycleStatus, category, priority, assignedAdminId, resolvedAt, now, conversationId);
     return this.getSupportConversation(conversationId);
   }
 
@@ -827,7 +892,12 @@ Be concise, friendly, and professional. If you cannot help, escalate to a human 
       customer_email: String(row.customer_email),
       access_token_hash: String(row.access_token_hash),
       status: String(row.status) as SupportConversationRecord["status"],
+      lifecycle_status: (String(row.lifecycle_status ?? "New")) as SupportConversationRecord["lifecycle_status"],
+      category: (String(row.category ?? "general")) as SupportConversationRecord["category"],
+      priority: (String(row.priority ?? "Normal")) as SupportConversationRecord["priority"],
       assigned_admin_id: row.assigned_admin_id ? String(row.assigned_admin_id) : null,
+      due_at: row.due_at ? String(row.due_at) : null,
+      resolved_at: row.resolved_at ? String(row.resolved_at) : null,
       created_at: String(row.created_at),
       updated_at: String(row.updated_at)
     };

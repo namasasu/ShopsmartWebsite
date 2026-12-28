@@ -684,7 +684,12 @@ app.post("/api/support/conversations", limitSupportMessages, async (request, res
     customer_email: email,
     access_token_hash: createHash("sha256").update(accessToken).digest("hex"),
     status: "open",
+    lifecycle_status: "New",
+    category: "general",
+    priority: "Normal",
     assigned_admin_id: null,
+    due_at: null,
+    resolved_at: null,
     created_at: now,
     updated_at: now
   };
@@ -822,13 +827,37 @@ app.patch("/api/admin/support/conversations/:conversationId", requireAdmin, requ
     response.status(404).json({ error: "Conversation not found" });
     return;
   }
-  const body = request.body as { status?: unknown; assign_to_me?: unknown };
+  const body = request.body as {
+    status?: unknown;
+    lifecycle_status?: unknown;
+    category?: unknown;
+    priority?: unknown;
+    assign_to_me?: unknown;
+  };
   if (body.status !== undefined && body.status !== "open" && body.status !== "resolved") {
     response.status(400).json({ error: "Status must be open or resolved." });
     return;
   }
+  const lifecycleStatuses = ["New", "Open", "Pending customer", "Escalated", "Resolved", "Closed"];
+  const categories = ["payment_issue", "privacy_complaint", "return_refund", "general"];
+  const priorities = ["Urgent", "High", "Normal", "Low"];
+  if (body.lifecycle_status !== undefined && !lifecycleStatuses.includes(String(body.lifecycle_status))) {
+    response.status(400).json({ error: "Invalid lifecycle status." });
+    return;
+  }
+  if (body.category !== undefined && !categories.includes(String(body.category))) {
+    response.status(400).json({ error: "Invalid category." });
+    return;
+  }
+  if (body.priority !== undefined && !priorities.includes(String(body.priority))) {
+    response.status(400).json({ error: "Invalid priority." });
+    return;
+  }
   const updated = inventoryStore.updateSupportConversation(conversation.conversation_id, {
     ...(body.status === "open" || body.status === "resolved" ? { status: body.status } : {}),
+    ...(typeof body.lifecycle_status === "string" ? { lifecycle_status: body.lifecycle_status as "New" | "Open" | "Pending customer" | "Escalated" | "Resolved" | "Closed" } : {}),
+    ...(typeof body.category === "string" ? { category: body.category as "payment_issue" | "privacy_complaint" | "return_refund" | "general" } : {}),
+    ...(typeof body.priority === "string" ? { priority: body.priority as "Urgent" | "High" | "Normal" | "Low" } : {}),
     ...(body.assign_to_me === true ? { assigned_admin_id: staff.user_id } : {})
   });
   response.json({ conversation: updated ? publicSupportConversation(updated) : null });
@@ -1424,6 +1453,70 @@ app.get("/api/admin/customers", requireAdmin, requirePermission("customers:view"
       orders: customerOrders.map(publicOrder)
     };
   }));
+});
+
+app.get("/api/admin/privacy-requests", requireAdmin, requirePermission("support:view"), (_request, response) => {
+  response.json(inventoryStore.listPrivacyRequests());
+});
+
+app.patch("/api/admin/privacy-requests/:requestId", requireAdmin, requirePermission("support:reply"), (request, response) => {
+  const requestId = String(request.params.requestId);
+  const status = (request.body as { status?: unknown }).status;
+  if (!["received", "in_review", "completed", "rejected"].includes(String(status))) {
+    response.status(400).json({ error: "Invalid request status." });
+    return;
+  }
+  const updated = inventoryStore.updatePrivacyRequest(requestId, status as "received" | "in_review" | "completed" | "rejected");
+  if (!updated) {
+    response.status(404).json({ error: "Privacy request not found." });
+    return;
+  }
+  response.json(inventoryStore.listPrivacyRequests().find((item) => item.request_id === requestId));
+});
+
+app.get("/api/admin/customers/:customerId/timeline", requireAdmin, requirePermission("customers:view"), (request, response) => {
+  const customerId = String(request.params.customerId);
+  const customer = customers.find((item) => item.customer_id === customerId);
+  if (!customer) {
+    response.status(404).json({ error: "Customer not found." });
+    return;
+  }
+  const account = inventoryStore.getCustomerAccountById(customerId);
+  const timeline = [
+    ...orders.filter((order) => order.customer_id === customerId).map((order) => ({
+      id: order.order_id,
+      type: "order",
+      title: `Order ${order.order_id}`,
+      detail: `${order.total.toFixed(2)} ZAR · ${order.status}`,
+      occurred_at: order.created_at
+    })),
+    ...inventoryStore.listSupportConversations("all")
+      .filter((conversation) => conversation.customer_id === customerId)
+      .map((conversation) => ({
+        id: conversation.conversation_id,
+        type: "case",
+        title: `Case ${conversation.conversation_id.slice(0, 8)}`,
+        detail: `${conversation.priority} · ${conversation.category.replaceAll("_", " ")} · ${conversation.lifecycle_status}`,
+        occurred_at: conversation.created_at
+      })),
+    ...inventoryStore.listPrivacyRequests()
+      .filter((item) => item.customer_id === customerId)
+      .map((item) => ({
+        id: item.request_id,
+        type: "request",
+        title: `${item.request_type} request`,
+        detail: item.status,
+        occurred_at: item.created_at
+      })),
+    ...(account ? [{
+      id: `consent-${customerId}`,
+      type: "consent",
+      title: "Consent updated",
+      detail: `Marketing ${account.consent_marketing ? "granted" : "not granted"} · Profiling ${account.consent_profiling ? "granted" : "not granted"}`,
+      occurred_at: account.consent_updated_at ?? account.created_at
+    }] : [])
+  ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  response.json(timeline);
 });
 
 app.post("/api/customer/login", (request, response) => {

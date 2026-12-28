@@ -370,6 +370,20 @@ tbody tr:hover, tbody tr.selected { background: #edf5f1; }
 .support-thread-heading a { color: var(--green2); font-size: .84rem; }
 .support-thread-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .support-thread-actions button { padding: 8px 10px; border: 1px solid var(--border); border-radius: 5px; background: white; color: var(--green); font-size: .78rem; font-weight: 800; }
+.support-case-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.support-case-fields label { display: grid; gap: 5px; color: var(--muted); font-size: .76rem; font-weight: 800; }
+.support-case-fields select { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: white; color: var(--text); }
+.requests-workspace { min-width: 0; }
+.requests-table { display: grid; gap: 8px; }
+.request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(130px, 180px); align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.request-row > div { display: grid; gap: 3px; }
+.request-row small { color: var(--muted); }
+.request-row select { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: white; }
+.customer-timeline { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .support-case-fields { grid-template-columns: 1fr; }
+  .request-row { grid-template-columns: 1fr; }
+}
 .support-message-list { display: flex; flex-direction: column; gap: 12px; min-height: 220px; max-height: 500px; overflow: auto; padding: 4px; }
 .support-message { align-self: start; width: min(88%, 560px); padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px 10px 10px 3px; background: white; }
 .support-message.admin { align-self: end; border-color: #bdd8c8; background: #eaf4ee; }

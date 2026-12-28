@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { apiFetch } from "./api";
 
-type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Data quality" | "Users" | "My account" | "AI Agent";
+type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Requests" | "Data quality" | "Users" | "My account" | "AI Agent";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
 
 interface Product {
@@ -126,7 +126,12 @@ interface SupportConversation {
   customer_name: string;
   customer_email: string;
   status: "open" | "resolved";
+  lifecycle_status: "New" | "Open" | "Pending customer" | "Escalated" | "Resolved" | "Closed";
+  category: "payment_issue" | "privacy_complaint" | "return_refund" | "general";
+  priority: "Urgent" | "High" | "Normal" | "Low";
   assigned_admin_id: string | null;
+  due_at: string | null;
+  resolved_at: string | null;
   created_at: string;
   updated_at: string;
   last_message?: string;
@@ -141,6 +146,23 @@ interface SupportMessage {
   sender_name: string;
   body: string;
   created_at: string;
+}
+
+interface PrivacyRequest {
+  request_id: string;
+  customer_id: string;
+  email: string;
+  request_type: "access" | "correction" | "deletion";
+  status: "received" | "in_review" | "completed" | "rejected";
+  created_at: string;
+}
+
+interface CustomerTimelineItem {
+  id: string;
+  type: "order" | "case" | "request" | "consent";
+  title: string;
+  detail: string;
+  occurred_at: string;
 }
 
 interface OrderTrace {
@@ -236,6 +258,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   "Support Agent": [
     "dashboard:view",
+    "customers:view",
     "support:view", "support:reply"
   ],
   "Data Quality Analyst": [
@@ -255,12 +278,13 @@ const PAGE_PERMISSIONS: Record<Page, string[]> = {
   Orders: ["orders:view", "orders:manage"],
   Customers: ["customers:view", "customers:manage"],
   Support: ["support:view", "support:reply"],
+  Requests: ["support:view", "support:reply"],
   "Data quality": ["data_quality:view", "data_quality:manage"],
   Users: ["access:manage", "access:grant"],
   "AI Agent": ["support:view", "support:reply"],
   "My account": []
 };
-const PAGE_ORDER: Page[] = ["Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "AI Agent", "Data quality", "Users", "My account"];
+const PAGE_ORDER: Page[] = ["Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "Requests", "AI Agent", "Data quality", "Users", "My account"];
 const firstPermittedPage = (permissions: string[]): Page => PAGE_ORDER.find((page) =>
   PAGE_PERMISSIONS[page].some((permission) => permissions.includes(permission)
     || (permission.endsWith(":view") && permissions.includes(`${permission.split(":")[0]}:manage`)))
@@ -626,6 +650,9 @@ function App() {
         {page === "Support" && (
           <SupportView adminToken={adminToken} canReply={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
         )}
+        {page === "Requests" && (
+          <RequestsView adminToken={adminToken} canManage={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
+        )}
         {page === "AI Agent" && (
           <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} />
         )}
@@ -640,6 +667,89 @@ function App() {
         )}
       </main>
     </div>
+  );
+}
+
+function RequestsView({
+  adminToken,
+  canManage,
+  onError,
+  onNotice
+}: {
+  adminToken: string;
+  canManage: boolean;
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const [requests, setRequests] = useState<PrivacyRequest[]>([]);
+  const [filter, setFilter] = useState<"all" | PrivacyRequest["status"]>("all");
+
+  const loadRequests = async () => {
+    try {
+      const response = await apiFetch("/api/admin/privacy-requests", {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      if (!response.ok) throw new Error("Requests could not be loaded");
+      setRequests(await response.json() as PrivacyRequest[]);
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "Requests unavailable");
+    }
+  };
+
+  useEffect(() => { void loadRequests(); }, [adminToken]);
+
+  const updateStatus = async (requestId: string, status: PrivacyRequest["status"]) => {
+    if (!canManage) return;
+    try {
+      const response = await apiFetch(`/api/admin/privacy-requests/${requestId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Request could not be updated");
+      await loadRequests();
+      onNotice("Privacy request updated.");
+      onError("");
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "Request could not be updated");
+    }
+  };
+
+  const visibleRequests = requests.filter((request) => filter === "all" || request.status === filter);
+
+  return (
+    <section className="requests-workspace">
+      <article className="panel">
+        <div className="panel-heading"><div><h2>Privacy requests</h2><p>Access, correction and deletion requests.</p></div></div>
+        <label className="support-filter">Show requests
+          <select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+            <option value="all">All</option>
+            <option value="received">Received</option>
+            <option value="in_review">In review</option>
+            <option value="completed">Completed</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </label>
+        <div className="requests-table">
+          {visibleRequests.map((request) => (
+            <div className="request-row" key={request.request_id}>
+              <div><strong>{request.request_type}</strong><small>{request.customer_id}</small><small>{request.email}</small></div>
+              <time>{new Date(request.created_at).toLocaleString("en-ZA")}</time>
+              {canManage ? (
+                <select value={request.status} onChange={(event) => void updateStatus(request.request_id, event.target.value as PrivacyRequest["status"])}>
+                  <option value="received">Received</option>
+                  <option value="in_review">In review</option>
+                  <option value="completed">Completed</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              ) : <span className="status-label">{request.status}</span>}
+            </div>
+          ))}
+          {visibleRequests.length === 0 && <p className="empty-state">No requests in this view.</p>}
+        </div>
+      </article>
+    </section>
   );
 }
 
@@ -724,7 +834,13 @@ function SupportView({
     }
   };
 
-  const updateConversation = async (patch: { status?: "open" | "resolved"; assign_to_me?: boolean }) => {
+  const updateConversation = async (patch: {
+    status?: "open" | "resolved";
+    lifecycle_status?: SupportConversation["lifecycle_status"];
+    category?: SupportConversation["category"];
+    priority?: SupportConversation["priority"];
+    assign_to_me?: boolean;
+  }) => {
     if (!selectedId) return;
     const response = await apiFetch(`/api/admin/support/conversations/${selectedId}`, {
       method: "PATCH",
@@ -753,6 +869,7 @@ function SupportView({
             <button key={conversation.conversation_id} className={selectedId === conversation.conversation_id ? "selected" : ""} onClick={() => setSelectedId(conversation.conversation_id)}>
               <span className="support-conversation-heading"><strong>{conversation.customer_name}</strong><small className={`support-status ${conversation.status}`}>{conversation.status}</small></span>
               <small>{conversation.customer_email}</small>
+              <small>{conversation.priority} · {conversation.category.replace("_", " ")}</small>
               <span className="support-preview">{conversation.last_message || "No messages yet"}</span>
               <small>{new Date(conversation.updated_at).toLocaleString("en-ZA")}</small>
             </button>
@@ -769,6 +886,20 @@ function SupportView({
               {canReply && <button type="button" onClick={() => void updateConversation({ status: selected.status === "open" ? "resolved" : "open" })}>{selected.status === "open" ? "Resolve" : "Reopen"}</button>}
             </div>
           </header>
+          {canReply && <div className="support-case-fields">
+            <label>Lifecycle<select value={selected.lifecycle_status} onChange={(event) => void updateConversation({ lifecycle_status: event.target.value as SupportConversation["lifecycle_status"] })}>
+              {["New", "Open", "Pending customer", "Escalated", "Resolved", "Closed"].map((value) => <option key={value}>{value}</option>)}
+            </select></label>
+            <label>Category<select value={selected.category} onChange={(event) => void updateConversation({ category: event.target.value as SupportConversation["category"] })}>
+              <option value="general">General</option>
+              <option value="payment_issue">Payment issue</option>
+              <option value="privacy_complaint">Privacy complaint</option>
+              <option value="return_refund">Return / refund</option>
+            </select></label>
+            <label>Priority<select value={selected.priority} onChange={(event) => void updateConversation({ priority: event.target.value as SupportConversation["priority"] })}>
+              {["Urgent", "High", "Normal", "Low"].map((value) => <option key={value}>{value}</option>)}
+            </select></label>
+          </div>}
           <div className="support-message-list" aria-live="polite">
             {messages.map((message) => <article key={message.message_id} className={`support-message ${message.sender_type}`}>
               <div><strong>{message.sender_name}</strong><time>{new Date(message.created_at).toLocaleString("en-ZA")}</time></div>
@@ -1487,6 +1618,26 @@ function CustomersView({
   const [traceError, setTraceError] = useState("");
   const [deliveryDates, setDeliveryDates] = useState<Record<string, string>>({});
   const [collectionSignatories, setCollectionSignatories] = useState<Record<string, string>>({});
+  const [timeline, setTimeline] = useState<CustomerTimelineItem[]>([]);
+  const [timelineError, setTimelineError] = useState("");
+
+  useEffect(() => {
+    if (!selectedCustomer) {
+      setTimeline([]);
+      return;
+    }
+    const customerId = selectedCustomer.customer_id;
+    void apiFetch(`/api/admin/customers/${encodeURIComponent(customerId)}/timeline`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Customer timeline could not be loaded");
+      setTimeline(await response.json() as CustomerTimelineItem[]);
+      setTimelineError("");
+    }).catch((caught: unknown) => {
+      setTimeline([]);
+      setTimelineError(caught instanceof Error ? caught.message : "Customer timeline unavailable");
+    });
+  }, [adminToken, selectedCustomer?.customer_id]);
 
   const filteredCustomers = customers.filter((customer) => {
     const query = search.toLowerCase();
@@ -1548,6 +1699,20 @@ function CustomersView({
             <div className="consent-chips">
               <span className={selectedCustomer.consent_marketing ? "granted" : ""}>Marketing · {selectedCustomer.consent_marketing ? "Granted" : "Not granted"}</span>
               <span className={selectedCustomer.consent_profiling ? "granted" : ""}>Profiling · {selectedCustomer.consent_profiling ? "Granted" : "Not granted"}</span>
+            </div>
+          </article>
+
+          <article className="panel customer-timeline">
+            <div className="panel-heading"><div><h2>Customer timeline</h2><p>Orders, cases, privacy requests and consent.</p></div></div>
+            {timelineError && <p role="alert" className="error">{timelineError}</p>}
+            <div className="timeline">
+              {timeline.map((item) => (
+                <div key={`${item.type}-${item.id}`}>
+                  <i />
+                  <div><span>{item.type}</span><strong>{item.title}</strong><small>{new Date(item.occurred_at).toLocaleString("en-ZA")}</small><p>{item.detail}</p></div>
+                </div>
+              ))}
+              {timeline.length === 0 && !timelineError && <p className="empty-state">No timeline activity found.</p>}
             </div>
           </article>
 
