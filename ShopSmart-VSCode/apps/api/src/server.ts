@@ -930,15 +930,44 @@ app.get("/api/payments/orders/:orderId", (request, response) => {
   response.json({ order_id: order.order_id, status: order.status, payment_status: order.payment_status ?? "not_required" });
 });
 
-app.get("/api/products", (_request, response) => {
-  response.set("Cache-Control", "no-store");
+function publicProducts(): Array<Product & { available_quantity: number }> {
   const availability = new Map(inventoryStore.listBalances()
     .filter((balance) => balance.location_id === "LOC-JHB-WH")
     .map((balance) => [balance.sku, balance.available]));
-  response.json(products.filter((product) => product.status === "Active").map((product) => ({
+  return products.filter((product) => product.status === "Active").map((product) => ({
     ...product,
     available_quantity: availability.get(product.sku) ?? 0
-  })));
+  }));
+}
+
+app.get("/api/products", (request, response) => {
+  response.set("Cache-Control", "no-store");
+  const all = publicProducts();
+  const category = typeof request.query.category === "string" ? request.query.category : "";
+  const subcategory = typeof request.query.subcategory === "string" ? request.query.subcategory : "";
+  const filtered = all.filter((product) =>
+    (!category || category === "All" || product.category === category)
+    && (!subcategory || product.subcategory === subcategory)
+  );
+  const page = Math.max(1, Number.parseInt(request.query.page as string, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(request.query.limit as string, 10) || 12));
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const items = filtered.slice((safePage - 1) * limit, safePage * limit);
+  const categories = [...new Set(all.map((product) => product.category))].sort();
+  const subcategorySource = category && category !== "All"
+    ? all.filter((product) => product.category === category)
+    : all;
+  const subcategories = [...new Set(subcategorySource
+    .map((product) => product.subcategory)
+    .filter((item): item is string => Boolean(item)))].sort();
+  response.json({ items, page: safePage, limit, total, totalPages, categories, subcategories });
+});
+
+app.get("/api/products/all", (_request, response) => {
+  response.set("Cache-Control", "no-store");
+  response.json(publicProducts());
 });
 
 app.post("/api/orders", requireCustomer, async (request, response) => {

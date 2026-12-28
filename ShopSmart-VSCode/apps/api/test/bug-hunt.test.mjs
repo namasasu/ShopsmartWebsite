@@ -90,6 +90,12 @@ function availableAt(balances, sku) {
   return b.available;
 }
 
+async function publicProducts() {
+  const result = await api("/api/products/all");
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  return result.body;
+}
+
 async function placeOrder(lines, deliveryMethod = "standard", customerToken, email = `bug-${Date.now()}@example.test`) {
   return api("/api/orders", jsonRequest("POST", {
     lines, delivery_method: deliveryMethod, province: "Gauteng",
@@ -152,8 +158,7 @@ test("order creation rejects unknown SKU", async () => {
 });
 
 test("order creation rejects quantity zero", async () => {
-  const products = await api("/api/products");
-  const sku = products.body[0].sku;
+  const sku = (await publicProducts())[0].sku;
   const result = await placeOrder([{ sku, quantity: 0 }], "standard", customerToken);
   assert.equal(result.response.status, 400);
 });
@@ -192,8 +197,7 @@ test("delivery fee is free for collect, subtotal >= 500, and standard under 500"
 
 test("placing an order reserves stock; cancelling releases it", async () => {
   const token = await adminLogin("TestBootstrapPassword2026!");
-  const products = await api("/api/products");
-  const sku = products.body[0].sku;
+  const sku = (await publicProducts())[0].sku;
 
   await receiveStock(token, sku, 100);
   const before = await api("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } });
@@ -218,18 +222,47 @@ test("placing an order reserves stock; cancelling releases it", async () => {
 
 test("quantity above available stock is rejected with 409", async () => {
   const token = await adminLogin("TestBootstrapPassword2026!");
-  const products = await api("/api/products");
-  const sku = products.body[0].sku;
+  const sku = (await publicProducts())[0].sku;
 
   await receiveStock(token, sku, 2);
   const result = await placeOrder([{ sku, quantity: 999999 }], "collect", customerToken);
   assert.equal(result.response.status, 409, "insufficient stock should return 409");
 });
 
+test("catalogue pagination returns the documented object shape", async () => {
+  const firstPage = await api("/api/products?page=1&limit=12");
+  assert.equal(firstPage.response.status, 200);
+  assert.ok(Array.isArray(firstPage.body.items));
+  assert.equal(firstPage.body.page, 1);
+  assert.equal(firstPage.body.limit, 12);
+  assert.ok(firstPage.body.total > 0);
+  assert.equal(firstPage.body.totalPages, Math.ceil(firstPage.body.total / 12));
+  assert.equal(firstPage.body.items.length, Math.min(12, firstPage.body.total));
+  assert.ok(firstPage.body.categories.length > 0);
+  assert.ok(Array.isArray(firstPage.body.subcategories));
+
+  const secondPage = await api("/api/products?page=2&limit=12");
+  assert.equal(secondPage.response.status, 200);
+  assert.equal(secondPage.body.page, 2);
+  const firstSkus = firstPage.body.items.map((product) => product.sku);
+  const secondSkus = secondPage.body.items.map((product) => product.sku);
+  assert.ok(secondSkus.every((sku) => !firstSkus.includes(sku)), "pages must not repeat products");
+
+  const category = firstPage.body.categories[0];
+  const categoryPage = await api(`/api/products?category=${encodeURIComponent(category)}&page=1&limit=5`);
+  assert.equal(categoryPage.response.status, 200);
+  assert.ok(categoryPage.body.items.every((product) => product.category === category));
+  const categoryTotal = await api(`/api/products?category=${encodeURIComponent(category)}&page=1&limit=100`);
+  assert.equal(categoryPage.body.total, categoryTotal.body.total);
+
+  const invalidPage = await api("/api/products?page=99999");
+  assert.equal(invalidPage.response.status, 200);
+  assert.equal(invalidPage.body.page, invalidPage.body.totalPages, "page should clamp to the last page");
+});
+
 test("supplier delivery idempotency - same delivery ID does not double stock", async () => {
   const token = await adminLogin("TestBootstrapPassword2026!");
-  const products = await api("/api/products");
-  const sku = products.body[0].sku;
+  const sku = (await publicProducts())[0].sku;
 
   await receiveStock(token, sku, 50);
   const before = await api("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } });
@@ -275,8 +308,7 @@ test("supplier delivery rejects unknown product", async () => {
 });
 
 test("supplier delivery rejects expiry date without lot code", async () => {
-  const products = await api("/api/products");
-  const sku = products.body[0].sku;
+  const sku = (await publicProducts())[0].sku;
   const result = await api("/api/integrations/suppliers/deliveries", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer dev-supplier-token-2026" },
@@ -311,7 +343,7 @@ test("admin staff with catalogue:view cannot access customers endpoint", async (
 
 test("PayFast tampered signature is rejected", async () => {
   const products = await api("/api/products");
-  const placed = await placeOrder([{ sku: products.body[0].sku, quantity: 1 }], "collect", customerToken);
+  const placed = await placeOrder([{ sku: (await publicProducts())[0].sku, quantity: 1 }], "collect", customerToken);
   assert.equal(placed.response.status, 201);
 
   const notification = {

@@ -86,6 +86,12 @@ function jsonRequest(method, body, token) {
   };
 }
 
+async function publicProducts() {
+  const result = await api("/api/products/all");
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  return result.body;
+}
+
 async function registerAndVerify(email, password) {
   const registration = await api("/api/customer/register", jsonRequest("POST", {
     full_name: "Portal Test Customer",
@@ -161,8 +167,7 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
   });
   assert.equal(customerReply.response.status, 201, JSON.stringify(customerReply.body));
 
-  const products = await api("/api/products");
-  const product = products.body.find((item) => item.status === "Active" && item.available_quantity >= 3);
+  const product = (await publicProducts()).find((item) => item.status === "Active" && item.available_quantity >= 3);
   assert.ok(product, "test API should seed an in-stock product");
   const startingAvailability = product.available_quantity;
   const email = `portal-${Date.now()}@example.test`;
@@ -281,8 +286,8 @@ test("customer accounts verify, link checkout orders, manage profiles, and safel
   assert.equal(cancelled.response.status, 200, JSON.stringify(cancelled.body));
   assert.equal(cancelled.body.order.status, "Cancelled");
   assert.equal(cancelled.body.order.payment_status, "refund_required");
-  const availabilityAfterCancellation = await api("/api/products");
-  assert.equal(availabilityAfterCancellation.body.find((item) => item.sku === product.sku).available_quantity, startingAvailability);
+  const availabilityAfterCancellation = await publicProducts();
+  assert.equal(availabilityAfterCancellation.find((item) => item.sku === product.sku).available_quantity, startingAvailability);
 
   const repeatedCancellation = await api(`/api/customer/orders/${orderId}/cancel`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
   assert.equal(repeatedCancellation.response.status, 409);
@@ -334,8 +339,8 @@ test("admin permissions are enforced for staff accounts", async () => {
   }, adminLogin.body.token));
   assert.equal(priceUpdate.response.status, 200, JSON.stringify(priceUpdate.body));
   assert.equal(priceUpdate.body.price, changedProductPrice);
-  const customerCatalogue = await api("/api/products");
-  assert.equal(customerCatalogue.body.find((product) => product.sku === changedProductSku).price, changedProductPrice,
+  const customerCatalogue = await publicProducts();
+  assert.equal(customerCatalogue.find((product) => product.sku === changedProductSku).price, changedProductPrice,
     "customer catalogue endpoint should immediately serve the updated price");
   const denied = await api("/api/admin/customers", { headers: { Authorization: `Bearer ${staffLogin.body.token}` } });
   assert.equal(denied.response.status, 403);
@@ -351,8 +356,8 @@ test("catalogue price changes persist when the API restarts", async () => {
   await stopApi();
   startApi();
   await waitForApi();
-  const customerCatalogue = await api("/api/products");
-  const updatedProduct = customerCatalogue.body.find((product) => product.sku === changedProductSku);
+  const customerCatalogue = await publicProducts();
+  const updatedProduct = customerCatalogue.find((product) => product.sku === changedProductSku);
   assert.ok(updatedProduct, "updated product should remain in the catalogue after restart");
   assert.equal(updatedProduct.price, changedProductPrice);
 });

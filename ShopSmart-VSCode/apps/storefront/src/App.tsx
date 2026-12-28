@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "./api";
 
 type Category = "All" | "Pantry" | "Home" | "Tech" | "Fashion";
@@ -15,6 +15,16 @@ interface Product {
   image: string;
   status: "Active" | "Hidden";
   available_quantity: number;
+}
+
+interface CataloguePage {
+  items: Product[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  categories: string[];
+  subcategories: string[];
 }
 
 interface EventEnvelope {
@@ -79,6 +89,7 @@ interface CustomerTrace {
 }
 
 const categories: Category[] = ["All", "Pantry", "Home", "Tech", "Fashion"];
+const PAGE_SIZE = 12;
 const provinces = [
   "Eastern Cape", "Free State", "Gauteng", "KwaZulu-Natal", "Limpopo",
   "Mpumalanga", "Northern Cape", "North West", "Western Cape"
@@ -123,6 +134,8 @@ function southAfricanTime() {
 
 function App() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [catalogue, setCatalogue] = useState<CataloguePage>({ items: [], page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1, categories: [], subcategories: [] });
+  const [page, setPage] = useState(1);
   const [category, setCategory] = useState<Category>("All");
   const [subcategory, setSubcategory] = useState<string>("");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -263,36 +276,53 @@ function App() {
     }).catch(() => setFeedStatus("Local only"));
   };
 
-  useEffect(() => {
-    let active = true;
-    const refreshCatalogue = async () => {
-      try {
-        const response = await apiFetch("/api/products", { cache: "no-store" });
-        if (!response.ok) throw new Error("Unable to load catalogue");
-        const data = await response.json() as Product[];
-        if (!active) return;
-        const previous = productsRef.current;
-        const changed = previous.length > 0 && (previous.length !== data.length || data.some((product) => {
-          const oldProduct = previous.find((item) => item.sku === product.sku);
-          return !oldProduct || oldProduct.price !== product.price || oldProduct.wasPrice !== product.wasPrice
-            || oldProduct.name !== product.name || oldProduct.status !== product.status;
-        }));
-        productsRef.current = data;
-        setProducts(data);
-        if (changed) setCatalogueNotice("The catalogue was updated. Current prices are now shown.");
-        setApiError("");
-      } catch (error: unknown) {
-        if (active && productsRef.current.length === 0) {
-          setApiError(error instanceof Error ? error.message : "Catalogue unavailable");
-        }
+  const catalogueQuery = (pageNumber: number, categoryValue: Category, subcategoryValue: string) => {
+    const params = new URLSearchParams({ page: String(pageNumber), limit: String(PAGE_SIZE) });
+    if (categoryValue !== "All") params.set("category", categoryValue);
+    if (subcategoryValue) params.set("subcategory", subcategoryValue);
+    return `/api/products?${params.toString()}`;
+  };
+
+  const loadCatalogue = useCallback(async () => {
+    try {
+      const [fullResponse, pageResponse] = await Promise.all([
+        apiFetch("/api/products/all", { cache: "no-store" }),
+        apiFetch(catalogueQuery(page, category, subcategory), { cache: "no-store" })
+      ]);
+      if (!fullResponse.ok) throw new Error("Unable to load catalogue");
+      if (!pageResponse.ok) throw new Error("Unable to load catalogue");
+      const full = await fullResponse.json() as Product[];
+      const data = await pageResponse.json() as CataloguePage;
+      const previous = productsRef.current;
+      const changed = previous.length > 0 && (previous.length !== full.length || full.some((product) => {
+        const oldProduct = previous.find((item) => item.sku === product.sku);
+        return !oldProduct || oldProduct.price !== product.price || oldProduct.wasPrice !== product.wasPrice
+          || oldProduct.name !== product.name || oldProduct.status !== product.status;
+      }));
+      productsRef.current = full;
+      setProducts(full);
+      setCatalogue(data);
+      if (changed) setCatalogueNotice("The catalogue was updated. Current prices are now shown.");
+      setApiError("");
+    } catch (error: unknown) {
+      if (productsRef.current.length === 0) {
+        setApiError(error instanceof Error ? error.message : "Catalogue unavailable");
       }
-    };
-    void refreshCatalogue();
-    const timer = window.setInterval(() => void refreshCatalogue(), 5000);
-    const onVisibilityChange = () => { if (document.visibilityState === "visible") void refreshCatalogue(); };
+    }
+  }, [page, category, subcategory]);
+
+  useEffect(() => {
+    void loadCatalogue();
+  }, [loadCatalogue]);
+
+  const loadCatalogueRef = useRef(loadCatalogue);
+  useEffect(() => { loadCatalogueRef.current = loadCatalogue; }, [loadCatalogue]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void loadCatalogueRef.current(), 5000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void loadCatalogueRef.current(); };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -304,18 +334,8 @@ function App() {
     emit("page_view", { page: "/" }, "ecom.clickstream");
   }, []);
 
-  const categoryProducts = useMemo(
-    () => category === "All" ? products : products.filter((product) => product.category === category),
-    [category, products]
-  );
-  const availableSubcategories = useMemo(
-    () => [...new Set(categoryProducts.map((product) => product.subcategory).filter((item): item is string => Boolean(item)))].sort(),
-    [categoryProducts]
-  );
-  const visibleProducts = useMemo(
-    () => subcategory ? categoryProducts.filter((product) => product.subcategory === subcategory) : categoryProducts,
-    [categoryProducts, subcategory]
-  );
+  const availableSubcategories = catalogue.subcategories;
+  const visibleProducts = catalogue.items;
 
   const productMap = useMemo(
     () => new Map(products.map((product) => [product.sku, product])),
@@ -344,7 +364,13 @@ function App() {
   const selectCategory = (nextCategory: Category) => {
     setCategory(nextCategory);
     setSubcategory("");
+    setPage(1);
     emit("filter_applied", { category: nextCategory }, "ecom.clickstream");
+  };
+
+  const selectSubcategory = (nextSubcategory: string) => {
+    setSubcategory(nextSubcategory);
+    setPage(1);
   };
 
   const browseCategory = (nextCategory: Exclude<Category, "All">) => {
@@ -630,8 +656,8 @@ function App() {
           {catalogueNotice && <p role="status" className="catalogue-live-notice">{catalogueNotice}<button type="button" onClick={() => setCatalogueNotice("")}>Dismiss</button></p>}
           {inventoryNotice && <p role="status" className="error">{inventoryNotice}</p>}
           {category !== "All" && availableSubcategories.length > 0 && <div className="subcategory-filters" aria-label={`${category} subcategories`}>
-            <button className={!subcategory ? "active" : ""} onClick={() => setSubcategory("")}>All {category}</button>
-            {availableSubcategories.map((item) => <button className={subcategory === item ? "active" : ""} key={item} onClick={() => setSubcategory(item)}>{item}</button>)}
+            <button className={!subcategory ? "active" : ""} onClick={() => selectSubcategory("")}>All {category}</button>
+            {availableSubcategories.map((item) => <button className={subcategory === item ? "active" : ""} key={item} onClick={() => selectSubcategory(item)}>{item}</button>)}
           </div>}
           <div className="product-grid">
             {visibleProducts.map((product) => (
@@ -651,6 +677,16 @@ function App() {
               </article>
             ))}
           </div>
+          {catalogue.total === 0 && !apiError && <p className="catalogue-empty" role="status">No products match this filter yet.</p>}
+          {catalogue.totalPages > 1 && (
+            <nav className="pagination" aria-label="Catalogue pagination">
+              <button type="button" onClick={() => setPage(Math.max(1, catalogue.page - 1))} disabled={catalogue.page <= 1}>Previous</button>
+              <span className="pagination-status" role="status" aria-live="polite">
+                Page {catalogue.page} of {catalogue.totalPages} · Showing {(catalogue.page - 1) * PAGE_SIZE + 1}–{Math.min(catalogue.page * PAGE_SIZE, catalogue.total)} of {catalogue.total}
+              </span>
+              <button type="button" onClick={() => setPage(Math.min(catalogue.totalPages, catalogue.page + 1))} disabled={catalogue.page >= catalogue.totalPages}>Next</button>
+            </nav>
+          )}
         </section>
 
         <section className="about-section" id="about">
