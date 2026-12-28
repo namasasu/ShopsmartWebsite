@@ -341,8 +341,51 @@ test("admin staff with catalogue:view cannot access customers endpoint", async (
   assert.equal(denied.response.status, 403, "catalogue:view staff must not access customers");
 });
 
+test("demo admin session is read-only", async () => {
+  const demo = await api("/api/admin/demo-session", jsonRequest("POST", {}));
+  assert.equal(demo.response.status, 200);
+  assert.equal(demo.body.demo, true);
+  const token = demo.body.token;
+
+  const products = await api("/api/admin/products", { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(products.response.status, 200);
+  const sku = products.body[0].sku;
+
+  const blockedUpdate = await api(`/api/admin/products/${sku}`, jsonRequest("PATCH", { price: 1 }, token));
+  assert.equal(blockedUpdate.response.status, 403, "demo admin must not update products");
+
+  const blockedCreate = await api("/api/admin/users", jsonRequest("POST", {
+    name: "Blocked User", email: `blocked-${Date.now()}@example.test`,
+    password: "BlockedPassword2026!", role: "Viewer", permissions: []
+  }, token));
+  assert.equal(blockedCreate.response.status, 403, "demo admin must not create users");
+});
+
+test("demo customer session is read-only", async () => {
+  const demo = await api("/api/customer/demo-session", jsonRequest("POST", {}));
+  assert.equal(demo.response.status, 200);
+  assert.equal(demo.body.demo, true);
+  const token = demo.body.token;
+
+  const account = await api("/api/customer/account", { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(account.response.status, 200);
+  assert.equal(account.body.customer_id, "CUST-DEMO");
+  assert.equal(account.body.name, "Demo Customer");
+
+  const order = await api("/api/orders", jsonRequest("POST", {
+    lines: [{ sku: (await publicProducts())[0].sku, quantity: 1 }],
+    delivery_method: "collect", province: "Gauteng", full_name: "Demo Customer",
+    email: "demo@shopsmart.test", country_code: "+27", phone: "82 555 0100",
+    address_line1: "", address_line2: "", city: "", postal_code: "",
+    consent_marketing: false, consent_profiling: false
+  }, token));
+  assert.equal(order.response.status, 403, "demo customer must not place orders");
+
+  const privacy = await api("/api/customer/privacy-request", jsonRequest("POST", { request_type: "access" }, token));
+  assert.equal(privacy.response.status, 403, "demo customer must not submit privacy requests");
+});
+
 test("PayFast tampered signature is rejected", async () => {
-  const products = await api("/api/products");
   const placed = await placeOrder([{ sku: (await publicProducts())[0].sku, quantity: 1 }], "collect", customerToken);
   assert.equal(placed.response.status, 201);
 

@@ -200,6 +200,8 @@ events.push({
   received_at: "2026-12-12T14:05:31.140+02:00"
 });
 
+const DEMO_CUSTOMER_ID = "CUST-DEMO";
+
 const customers: Customer[] = [
   {
     customer_id: "CUST-1001",
@@ -249,11 +251,21 @@ for (const account of inventoryStore.listCustomerAccounts()) {
     phone: account.phone,
     consent_marketing: account.consent_marketing,
     consent_profiling: account.consent_profiling,
-    created_at: account.created_at
-  });
-}
+created_at: account.created_at
+    });
+  }
 
-const customerSessions = new Map<string, string>();
+  customers.push({
+    customer_id: DEMO_CUSTOMER_ID,
+    name: "Demo Customer",
+    email: "demo@shopsmart.test",
+    phone: "+27 82 555 0100",
+    consent_marketing: false,
+    consent_profiling: false,
+    created_at: new Date().toISOString()
+  });
+
+  const customerSessions = new Map<string, string>();
 const customerResetTokens = new Map<string, { customerId: string; expiresAt: number }>();
 const adminSessions = new Map<string, string>();
 const ADMIN_PERMISSIONS = [
@@ -288,6 +300,16 @@ const permissionLabels: Array<{ key: AdminPermission; label: string; description
   { key: "access:manage", label: "User administration", description: "Create users, set passwords, and grant permissions" },
   { key: "access:grant", label: "Permission granting", description: "Grant permissions to users without accessing other admin sections" }
 ];
+
+const DEMO_ADMIN_PERMISSIONS: AdminPermission[] = [
+  "dashboard:view", "performance:view",
+  "catalogue:view", "inventory:view", "orders:view", "customers:view",
+  "support:view", "data_quality:view"
+];
+
+const DEMO_SESSION_TTL = 8 * 60 * 60 * 1000;
+const demoSessions = new Map<string, { kind: "admin" | "customer"; expiresAt: number }>();
+
 const BOOTSTRAP_ADMIN_EMAIL = "admin@shopsmart.co.za";
 const bootstrapAdmin = inventoryStore.getAdminUserByEmail(BOOTSTRAP_ADMIN_EMAIL);
 if (!bootstrapAdmin) {
@@ -308,9 +330,38 @@ if (!bootstrapAdmin) {
   }
 }
 
-function adminUserForRequest(request: Request) {
+function bearerToken(request: Request) {
   const authorization = request.header("authorization");
-  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
+  return authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
+}
+
+function activeDemoSession(token: string) {
+  if (!token.startsWith("demo_")) return undefined;
+  const session = demoSessions.get(token);
+  if (!session) return undefined;
+  if (session.expiresAt < Date.now()) {
+    demoSessions.delete(token);
+    return undefined;
+  }
+  return session;
+}
+
+function adminUserForRequest(request: Request) {
+  const token = bearerToken(request);
+  if (activeDemoSession(token)?.kind === "admin") {
+    return {
+      user_id: "DEMO-ADMIN",
+      email: "demo@shopsmart.test",
+      name: "Demo Explorer",
+      password_hash: "",
+      password_salt: "",
+      permissions: DEMO_ADMIN_PERMISSIONS,
+      active: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      last_login_at: null
+    };
+  }
   const userId = adminSessions.get(token);
   const user = userId ? inventoryStore.getAdminUserById(userId) : undefined;
   return user?.active ? user : undefined;
@@ -376,6 +427,20 @@ const app = express();
 app.use(cors());
 app.use(express.urlencoded({ extended: false, limit: "16kb" }));
 app.use(express.json({ limit: "1mb" }));
+
+function readOnlyDemo(request: Request, response: Response, next: NextFunction) {
+  if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") {
+    next();
+    return;
+  }
+  if (activeDemoSession(bearerToken(request))) {
+    response.status(403).json({ error: "Demo mode is read-only. This action is disabled." });
+    return;
+  }
+  next();
+}
+
+app.use(readOnlyDemo);
 
 const workspaceRoot = [
   resolve(process.cwd()),
@@ -1574,6 +1639,12 @@ app.post("/api/customer/login", (request, response) => {
   response.json({ token });
 });
 
+app.post("/api/customer/demo-session", (_request, response) => {
+  const token = `demo_${randomUUID()}`;
+  demoSessions.set(token, { kind: "customer", expiresAt: Date.now() + DEMO_SESSION_TTL });
+  response.json({ token, demo: true, customer_id: DEMO_CUSTOMER_ID });
+});
+
 app.get("/api/customer/verify-email", (request, response) => {
   const email = typeof request.query.email === "string" ? request.query.email.trim().toLowerCase() : "";
   const token = typeof request.query.token === "string" ? request.query.token : "";
@@ -1677,6 +1748,19 @@ app.post("/api/admin/login", (request, response) => {
   adminSessions.set(token, user.user_id);
   inventoryStore.recordAdminLogin(user.user_id);
   response.json({ token, user_id: user.user_id, name: user.name, email: user.email, permissions: user.permissions });
+});
+
+app.post("/api/admin/demo-session", (_request, response) => {
+  const token = `demo_${randomUUID()}`;
+  demoSessions.set(token, { kind: "admin", expiresAt: Date.now() + DEMO_SESSION_TTL });
+  response.json({
+    token,
+    demo: true,
+    user_id: "DEMO-ADMIN",
+    name: "Demo Explorer",
+    email: "demo@shopsmart.test",
+    permissions: DEMO_ADMIN_PERMISSIONS
+  });
 });
 
 function publicAdminUser(user: AdminUserRecord) {
@@ -1964,17 +2048,19 @@ app.post("/api/customer/register", async (request, response) => {
   });
 });
 
+function demoCustomerFromRequest(request: Request) {
+  const token = bearerToken(request);
+  return activeDemoSession(token)?.kind === "customer"
+    ? customers.find((item) => item.customer_id === DEMO_CUSTOMER_ID)
+    : undefined;
+}
+
 function requireCustomer(request: Request, response: Response, next: NextFunction) {
-  const authorization = request.header("authorization");
-  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-  const customerId = customerSessions.get(token);
-  if (!customerId) {
-    response.status(401).json({ error: "Customer sign-in is required to place an order" });
-    return;
-  }
-  const customer = customers.find((item) => item.customer_id === customerId);
+  const token = bearerToken(request);
+  const customer = demoCustomerFromRequest(request)
+    ?? customers.find((item) => item.customer_id === customerSessions.get(token));
   if (!customer) {
-    response.status(401).json({ error: "Customer session is invalid" });
+    response.status(401).json({ error: "Customer sign-in is required to place an order" });
     return;
   }
   request.customer = customer;
@@ -1982,10 +2068,9 @@ function requireCustomer(request: Request, response: Response, next: NextFunctio
 }
 
 function getCustomerFromRequest(request: Request) {
-  const authorization = request.header("authorization");
-  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-  const customerId = customerSessions.get(token);
-  return customerId ? customers.find((customer) => customer.customer_id === customerId) : undefined;
+  const token = bearerToken(request);
+  return demoCustomerFromRequest(request)
+    ?? customers.find((item) => item.customer_id === customerSessions.get(token));
 }
 
 app.get("/api/customer/account", (request, response) => {

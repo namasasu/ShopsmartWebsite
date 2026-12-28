@@ -159,6 +159,7 @@ function App() {
   const [accountInitialMode, setAccountInitialMode] = useState<"login" | "register">("login");
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
   const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
+  const [demoMode, setDemoMode] = useState(false);
   const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(null);
   const [form, setForm] = useState({
     fullName: "",
@@ -180,6 +181,25 @@ function App() {
 
   useEffect(() => {
     const pageUrl = new URL(window.location.href);
+    const params = pageUrl.searchParams;
+    if (params.get("account") === "1" || params.get("demo") === "1") {
+      setAccountInitialMode("login");
+      setAccountOpen(true);
+    }
+    if (params.get("demo") === "1") {
+      void (async () => {
+        const response = await apiFetch("/api/customer/demo-session", { method: "POST", headers: { "Content-Type": "application/json" } });
+        if (!response.ok) return;
+        const result = await response.json() as { token: string };
+        sessionStorage.setItem("shopsmart_customer_token", result.token);
+        setCustomerToken(result.token);
+        setDemoMode(true);
+      })();
+    }
+    params.delete("account");
+    params.delete("demo");
+    const query = pageUrl.searchParams.toString();
+    window.history.replaceState({}, "", `${pageUrl.origin}${pageUrl.pathname}${query ? `?${query}` : ""}${pageUrl.hash}`);
     const paymentReturn = pageUrl.searchParams.get("payment");
     const returnedOrderId = pageUrl.searchParams.get("order_id");
     const paymentToken = pageUrl.searchParams.get("payment_token");
@@ -249,6 +269,16 @@ function App() {
       sessionStorage.removeItem("shopsmart_customer_token");
       setCustomerAccount(null);
     }
+  };
+
+  const exitDemo = () => {
+    sessionStorage.removeItem("shopsmart_customer_token");
+    setCustomerToken("");
+    setCustomerAccount(null);
+    setDemoMode(false);
+    setAccountOpen(false);
+    setDrawerOpen(false);
+    setStep("cart");
   };
 
   useEffect(() => {
@@ -423,6 +453,12 @@ function App() {
 
   const startCheckout = () => {
     if (cart.length === 0) return;
+    if (demoMode) {
+      setFormError("This is a read-only demo. Orders cannot be placed.");
+      setDrawerOpen(true);
+      setStep("cart");
+      return;
+    }
     if (!customerToken) {
       setAccountInitialMode("register");
       setAccountReturnToCheckout(true);
@@ -436,6 +472,10 @@ function App() {
   };
 
   const placeOrder = async () => {
+    if (demoMode) {
+      setFormError("This is a read-only demo. Orders cannot be placed.");
+      return;
+    }
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const deliveryAddressComplete = form.deliveryMethod === "collect"
       || (form.addressLine1.trim() && form.city.trim() && form.postalCode.trim());
@@ -556,6 +596,8 @@ function App() {
 
       <div className="notice">Portfolio demo · synthetic data · no payments taken</div>
 
+      {demoMode && <div className="storefront-demo-banner" role="status"><strong>Demo mode · read-only</strong><span>You can browse and click, but orders and account changes are disabled.</span><button onClick={exitDemo}>Exit demo</button></div>}
+
       {accountOpen ? (
         <CustomerAccountPage
           products={products}
@@ -563,6 +605,9 @@ function App() {
           customerToken={customerToken}
           setCustomerToken={setCustomerToken}
           initialMode={accountInitialMode}
+          readOnly={demoMode}
+          onDemoEnter={() => setDemoMode(true)}
+          onDemoExit={exitDemo}
           onAuthenticated={() => {
             if (accountReturnToCheckout) {
               setAccountOpen(false);
@@ -812,7 +857,7 @@ function App() {
                   </div>
                 )}
                 <Totals totals={totals} />
-                <button className="primary full" disabled={cart.length === 0} onClick={startCheckout}>Checkout</button>
+                {demoMode ? <p className="demo-notice" role="status">Demo mode · read-only. Orders can't be placed from this demo.</p> : <button className="primary full" disabled={cart.length === 0} onClick={startCheckout}>Checkout</button>}
               </>
             )}
 
@@ -994,7 +1039,10 @@ function CustomerAccountPage({
   setCustomerToken,
   initialMode,
   onAuthenticated,
-  onClose
+  onClose,
+  readOnly,
+  onDemoEnter,
+  onDemoExit
 }: {
   products: Product[];
   verifiedEmail: string;
@@ -1003,6 +1051,9 @@ function CustomerAccountPage({
   initialMode: "login" | "register";
   onAuthenticated: () => void;
   onClose: () => void;
+  readOnly: boolean;
+  onDemoEnter: () => void;
+  onDemoExit: () => void;
 }) {
   const [email, setEmail] = useState(verifiedEmail);
   const [password, setPassword] = useState("");
@@ -1038,6 +1089,7 @@ function CustomerAccountPage({
   const [orderEdit, setOrderEdit] = useState<CustomerOrder | null>(null);
   const [newOrderSku, setNewOrderSku] = useState("");
   const [privacyStatus, setPrivacyStatus] = useState("");
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const exportData = async () => {
     setPrivacyStatus("");
@@ -1152,6 +1204,25 @@ function CustomerAccountPage({
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "Sign-in failed");
       setLoading(false);
+    }
+  };
+
+  const demoLogin = async () => {
+    setDemoLoading(true);
+    setError("");
+    try {
+      const response = await apiFetch("/api/customer/demo-session", { method: "POST", headers: { "Content-Type": "application/json" } });
+      if (!response.ok) throw new Error("Demo sign-in is unavailable");
+      const result = await response.json() as { token: string };
+      sessionStorage.setItem("shopsmart_customer_token", result.token);
+      setCustomerToken(result.token);
+      onDemoEnter();
+      await loadAccount(result.token);
+      onAuthenticated();
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Demo sign-in failed");
+    } finally {
+      setDemoLoading(false);
     }
   };
 
@@ -1361,6 +1432,7 @@ function CustomerAccountPage({
   };
 
   const logout = () => {
+    if (readOnly) onDemoExit();
     sessionStorage.removeItem("shopsmart_customer_token");
     setCustomerToken("");
     setAccount(null);
@@ -1449,10 +1521,18 @@ function CustomerAccountPage({
                 <button className="primary full" type="submit" disabled={loading}>{loading ? "Resetting…" : "Reset my password"}</button>
               </form>
             ) : <></>}
+
+            <div className="demo-account">
+              <button type="button" className="demo-account-button" onClick={() => void demoLogin()} disabled={demoLoading}>
+                {demoLoading ? "Opening demo…" : "Continue as demo customer"}
+              </button>
+              <small>Read-only demo: browse your account, but changes are disabled.</small>
+            </div>
           </div>
         </section>
       ) : (
         <section className="account-dashboard">
+          {readOnly && <div className="demo-account-banner" role="status"><strong>Demo mode · read-only</strong><span>You're browsing a demo account. Orders and account changes are disabled.</span></div>}
           {error && <p role="alert" className="error account-error">{error}</p>}
           <div className="account-hero">
             <div>
@@ -1476,7 +1556,7 @@ function CustomerAccountPage({
                     <div><span className={`order-status status-${order.status.toLowerCase().replaceAll(" ", "-")}`}>{order.status}</span><strong>{money(order.total)}</strong></div>
                     <span className="trace-link">View order →</span>
                   </button>
-                  {(order.status === "Confirmed" || order.status === "Awaiting payment") && <div className="account-order-actions">
+                  {!readOnly && (order.status === "Confirmed" || order.status === "Awaiting payment") && <div className="account-order-actions">
                     {order.status === "Confirmed" && <button type="button" onClick={() => { setSelectedOrder(order); setOrderEdit(order); setEditingOrderId(order.order_id); setTrace(null); }}>Update order</button>}
                     <button type="button" className="cancel-order-button" onClick={() => void cancelOrder(order)} disabled={loading}>Cancel order</button>
                   </div>}
@@ -1488,14 +1568,14 @@ function CustomerAccountPage({
             <aside className="account-sidebar">
               <article>
                 <p className="eyebrow">Contact details</p>
-                {editingProfile ? <form className="account-edit-form" onSubmit={(event) => void saveProfile(event)}>
+                {editingProfile && !readOnly ? <form className="account-edit-form" onSubmit={(event) => void saveProfile(event)}>
                   <label>Full name<input value={profileName} onChange={(event) => setProfileName(event.target.value)} required maxLength={100} /></label>
                   <label>Phone number<input value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} required maxLength={40} /></label>
                   <p>Email: {account.email}</p>
                   <div className="account-edit-actions"><button type="submit" disabled={loading}>Save profile</button><button type="button" onClick={() => setEditingProfile(false)}>Cancel</button></div>
                 </form> : <>
                   <h2>{account.name}</h2><p>{account.email}</p><p>{account.phone}</p>
-                  <button type="button" className="account-text-button" onClick={() => setEditingProfile(true)}>Edit account details</button>
+                  {!readOnly && <button type="button" className="account-text-button" onClick={() => setEditingProfile(true)}>Edit account details</button>}
                 </>}
               </article>
               <article>
@@ -1508,9 +1588,12 @@ function CustomerAccountPage({
                 <p>Download a copy of your account and order data, or submit an access/correction/deletion request.</p>
                 <div className="privacy-actions">
                   <button type="button" onClick={() => void exportData()}>Download my data</button>
-                  <button type="button" onClick={() => void submitPrivacyRequest("correction")}>Request correction</button>
-                  <button type="button" onClick={() => void submitPrivacyRequest("deletion")}>Request deletion</button>
+                  {!readOnly && <>
+                    <button type="button" onClick={() => void submitPrivacyRequest("correction")}>Request correction</button>
+                    <button type="button" onClick={() => void submitPrivacyRequest("deletion")}>Request deletion</button>
+                  </>}
                 </div>
+                {readOnly && <p className="demo-readonly-note">Read-only demo: privacy requests are disabled.</p>}
                 {privacyStatus && <p role="status">{privacyStatus}</p>}
               </article>
             </aside>

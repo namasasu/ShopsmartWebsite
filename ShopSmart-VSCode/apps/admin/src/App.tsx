@@ -221,6 +221,26 @@ interface AiConversationState {
 const money = (value: number) =>
   new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(value);
 
+const ADMIN_PAGE_SIZE = 10;
+
+function Pagination({ page, totalPages, total, onPageChange }: {
+  page: number;
+  totalPages: number;
+  total: number;
+  onPageChange: (page: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+  const start = (page - 1) * ADMIN_PAGE_SIZE + 1;
+  const end = Math.min(page * ADMIN_PAGE_SIZE, total);
+  return (
+    <nav className="pagination" aria-label="Table pagination">
+      <button type="button" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>Previous</button>
+      <span className="pagination-status" role="status" aria-live="polite">Page {page} of {totalPages} · Showing {start}–{end} of {total}</span>
+      <button type="button" onClick={() => onPageChange(Math.min(totalPages, page + 1))} disabled={page >= totalPages}>Next</button>
+    </nav>
+  );
+}
+
 const STOREFRONT_URL = "http://localhost:5183";
 
 const ROLE_PERMISSIONS: Record<string, string[]> = {
@@ -295,6 +315,7 @@ function App() {
   const [adminUserId, setAdminUserId] = useState("");
   const [adminName, setAdminName] = useState("");
   const [adminPermissions, setAdminPermissions] = useState<string[]>([]);
+  const [demoMode, setDemoMode] = useState(false);
   const [sessionChecking, setSessionChecking] = useState(Boolean(sessionStorage.getItem("shopsmart_admin_token")));
   const [page, setPage] = useState<Page>("Dashboard");
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -548,6 +569,7 @@ function App() {
     setAdminUserId("");
     setAdminName("");
     setAdminPermissions([]);
+    setDemoMode(false);
     setPage("Dashboard");
   };
 
@@ -556,12 +578,13 @@ function App() {
   }
 
   if (!adminToken) {
-    return <AdminLogin onLogin={(token, userId, name, permissions) => {
+    return <AdminLogin onLogin={(token, userId, name, permissions, demo) => {
       sessionStorage.setItem("shopsmart_admin_token", token);
       setAdminToken(token);
       setAdminUserId(userId);
       setAdminName(name);
       setAdminPermissions(permissions);
+      setDemoMode(Boolean(demo));
       setPage(firstPermittedPage(permissions));
     }} />;
   }
@@ -595,6 +618,7 @@ function App() {
         </header>
         {notice && <div role="status" className="notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {error && <div role="alert" className="error">{error}</div>}
+        {demoMode && <div role="status" className="demo-banner"><strong>Demo mode · read-only</strong><span>You can browse and click, but changes are disabled.</span><button onClick={() => void logout()}>Exit demo</button></div>}
 
         {!PAGE_ORDER.some((targetPage) => targetPage !== "My account" && canView(targetPage)) && <article className="panel access-denied"><h2>No admin sections assigned</h2><p>Ask a system administrator to grant the permissions required for your role.</p></article>}
 
@@ -654,7 +678,7 @@ function App() {
           <RequestsView adminToken={adminToken} canManage={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
         )}
         {page === "AI Agent" && (
-          <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} />
+          <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} readOnly={demoMode} />
         )}
         {page === "Data quality" && (
           <DataQualityView records={quarantine} dashboard={dashboard} canManage={hasPermission("data_quality:manage")} busyAction={qualityActionKey} runAction={(id, action) => void runQualityAction(id, action)} />
@@ -663,7 +687,7 @@ function App() {
           <AccessControlView users={adminUsers} permissions={permissionDefinitions} adminToken={adminToken} currentUserId={adminUserId} refreshUsers={refreshAdminUsers} onNotice={setNotice} onError={setError} />
         )}
         {page === "My account" && (
-          <MyAccountView adminToken={adminToken} adminName={adminName} onNotice={setNotice} onError={setError} />
+          <MyAccountView adminToken={adminToken} adminName={adminName} onNotice={setNotice} onError={setError} readOnly={demoMode} />
         )}
       </main>
     </div>
@@ -683,6 +707,7 @@ function RequestsView({
 }) {
   const [requests, setRequests] = useState<PrivacyRequest[]>([]);
   const [filter, setFilter] = useState<"all" | PrivacyRequest["status"]>("all");
+  const [page, setPage] = useState(1);
 
   const loadRequests = async () => {
     try {
@@ -717,13 +742,17 @@ function RequestsView({
   };
 
   const visibleRequests = requests.filter((request) => filter === "all" || request.status === filter);
+  const totalPages = Math.max(1, Math.ceil(visibleRequests.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageRequests = visibleRequests.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
 
   return (
     <section className="requests-workspace">
       <article className="panel">
         <div className="panel-heading"><div><h2>Privacy requests</h2><p>Access, correction and deletion requests.</p></div></div>
         <label className="support-filter">Show requests
-          <select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+          <select value={filter} onChange={(event) => { setFilter(event.target.value as typeof filter); setPage(1); }}>
             <option value="all">All</option>
             <option value="received">Received</option>
             <option value="in_review">In review</option>
@@ -732,7 +761,7 @@ function RequestsView({
           </select>
         </label>
         <div className="requests-table">
-          {visibleRequests.map((request) => (
+          {pageRequests.map((request) => (
             <div className="request-row" key={request.request_id}>
               <div><strong>{request.request_type}</strong><small>{request.customer_id}</small><small>{request.email}</small></div>
               <time>{new Date(request.created_at).toLocaleString("en-ZA")}</time>
@@ -748,6 +777,7 @@ function RequestsView({
           ))}
           {visibleRequests.length === 0 && <p className="empty-state">No requests in this view.</p>}
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={visibleRequests.length} onPageChange={setPage} />
       </article>
     </section>
   );
@@ -766,6 +796,7 @@ function SupportView({
 }) {
   const [filter, setFilter] = useState<"open" | "resolved" | "all">("open");
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState("");
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -858,14 +889,18 @@ function SupportView({
   };
 
   const selected = conversations.find((conversation) => conversation.conversation_id === selectedId);
+  const totalPages = Math.max(1, Math.ceil(conversations.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageConversations = conversations.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
 
   return (
     <section className="support-workspace">
       <article className="panel support-inbox">
         <div className="panel-heading"><div><h2>Customer conversations</h2><p>Open cases are shown first and refresh automatically.</p></div></div>
-        <label className="support-filter">Show conversations<select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
+        <label className="support-filter">Show conversations<select value={filter} onChange={(event) => { setFilter(event.target.value as typeof filter); setPage(1); }}><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
         <div className="support-conversation-list">
-          {conversations.map((conversation) => (
+          {pageConversations.map((conversation) => (
             <button key={conversation.conversation_id} className={selectedId === conversation.conversation_id ? "selected" : ""} onClick={() => setSelectedId(conversation.conversation_id)}>
               <span className="support-conversation-heading"><strong>{conversation.customer_name}</strong><small className={`support-status ${conversation.status}`}>{conversation.status}</small></span>
               <small>{conversation.customer_email}</small>
@@ -876,6 +911,7 @@ function SupportView({
           ))}
           {conversations.length === 0 && <p className="empty-state">No conversations in this view.</p>}
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={conversations.length} onPageChange={setPage} />
       </article>
       <article className="panel support-thread">
         {!selected ? <div className="support-empty"><h2>Select a conversation</h2><p>New customer chats will appear in the inbox.</p></div> : <>
@@ -917,7 +953,7 @@ function SupportView({
   );
 }
 
-function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; onError: (message: string) => void; onNotice: (message: string) => void }) {
+function AiAgentView({ adminToken, onError, onNotice, readOnly }: { adminToken: string; onError: (message: string) => void; onNotice: (message: string) => void; readOnly: boolean }) {
   const [config, setConfig] = useState<AiAgentConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -974,6 +1010,22 @@ function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; on
 
   if (!config) return <div className="panel"><p>Loading AI agent configuration…</p></div>;
 
+  if (readOnly) {
+    return (
+      <section className="ai-agent-readonly">
+        <article className="panel">
+          <div className="panel-heading"><div><h2>AI Support Agent</h2><p>Read-only demo. Configuration changes are disabled.</p></div></div>
+          {config ? <div className="demo-readonly-grid">
+            <label>Enable AI agent<input type="checkbox" checked={config.enabled} disabled /></label>
+            <label>Model<input value={config.model} disabled /></label>
+            <label>Escalation threshold<input type="number" min="0" max="1" step="0.1" value={config.escalation_threshold} disabled /></label>
+            <label className="wide">System prompt<textarea value={config.system_prompt} rows={8} disabled /></label>
+          </div> : <p>Loading…</p>}
+        </article>
+      </section>
+    );
+  }
+
   return (
     <section className="ai-agent-workspace">
       <article className="panel">
@@ -999,11 +1051,12 @@ function AiAgentView({ adminToken, onError, onNotice }: { adminToken: string; on
   );
 }
 
-function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name: string, permissions: string[]) => void }) {
+function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name: string, permissions: string[], demo?: boolean) => void }) {
   const [email, setEmail] = useState("admin@shopsmart.co.za");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const login = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -1028,6 +1081,21 @@ function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name
     }
   };
 
+  const demoLogin = async () => {
+    setDemoLoading(true);
+    setError("");
+    try {
+      const response = await apiFetch("/api/admin/demo-session", { method: "POST", headers: { "Content-Type": "application/json" } });
+      if (!response.ok) throw new Error("Demo sign-in is unavailable");
+      const result = await response.json() as { token: string; user_id: string; name: string; permissions: string[] };
+      onLogin(result.token, result.user_id, result.name, result.permissions, true);
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Demo sign-in failed");
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
   return (
     <main className="admin-login-page">
       <section className="admin-login-card">
@@ -1041,7 +1109,10 @@ function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name
           {error && <p role="alert" className="error">{error}</p>}
           <button className="primary" type="submit" disabled={loading}>{loading ? "Signing in…" : "Sign in to admin"}</button>
         </form>
-        <small className="demo-login">Use the administrator credentials configured for this ShopSmart environment.</small>
+        <button type="button" className="demo-entry-button" onClick={() => void demoLogin()} disabled={demoLoading}>
+          {demoLoading ? "Opening demo…" : "Browse the demo (no password)"}
+        </button>
+        <small className="demo-login">Read-only demo: browse and click, but nothing can be changed.</small>
       </section>
     </main>
   );
@@ -1243,6 +1314,11 @@ function CatalogueView({
 }) {
   const [imageUploading, setImageUploading] = useState(false);
   const [imageUploadError, setImageUploadError] = useState("");
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(products.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageProducts = products.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
 
   const uploadProductImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -1281,7 +1357,7 @@ function CatalogueView({
         <div className="table-wrap">
           <table>
             <thead><tr><th>Product</th><th>SKU</th><th>GTIN</th><th>Price</th><th>Status</th></tr></thead>
-            <tbody>{products.map((product) => (
+            <tbody>{pageProducts.map((product) => (
               <tr className={selectedProduct?.sku === product.sku ? "selected" : ""} key={product.sku} onClick={() => { if (canManage) setSelectedProduct({ ...product }); }}>
                 <td><div className="product-cell"><img src={product.image} alt="" /><div><strong>{product.name}</strong><small>{product.category}</small></div></div></td>
                 <td>{product.sku}</td><td>{product.gtin ?? "—"}</td><td>{money(product.price)}</td><td><span className={`status ${product.status.toLowerCase()}`}>{product.status}</span></td>
@@ -1289,6 +1365,7 @@ function CatalogueView({
             ))}</tbody>
           </table>
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={products.length} onPageChange={setPage} />
       </article>
       {canManage && selectedProduct && (
         <aside className="edit-panel">
@@ -1345,6 +1422,7 @@ function InventoryView({
   const [history, setHistory] = useState<InventoryMovement[]>([]);
   const [historySku, setHistorySku] = useState("");
   const [saving, setSaving] = useState(false);
+  const [page, setPage] = useState(1);
 
   const filtered = items.filter((item) => {
     const product = item.product;
@@ -1356,6 +1434,10 @@ function InventoryView({
       || (stockFilter === "out" && item.available <= 0);
     return matchesQuery && matchesLocation && matchesStock;
   });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageItems = filtered.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
   const totalOnHand = items.reduce((sum, item) => sum + item.on_hand, 0);
   const totalAvailable = items.reduce((sum, item) => sum + item.available, 0);
   const lowStockCount = items.filter((item) => item.available <= item.reorder_point).length;
@@ -1450,14 +1532,14 @@ function InventoryView({
         <section className="inventory-demo-note" role="status"><strong>Supplier delivery feed: {supplierReceiptFeed.configured ? "configured" : "setup required"}.</strong> Accepted deliveries update stock automatically through <code>{supplierReceiptFeed.endpoint}</code>. Unknown products or locations appear in the exception list below.</section>
         {supplierReceiptFeed.exceptions.length > 0 && <section className="supplier-exceptions"><h3>Supplier delivery exceptions <span>{supplierReceiptFeed.exceptions.length}</span></h3><p>Correct the product mapping or delivery details in the supplier system, then resend the same delivery ID.</p><div className="table-wrap"><table><thead><tr><th>Supplier</th><th>Delivery</th><th>Issue</th><th>Received</th></tr></thead><tbody>{supplierReceiptFeed.exceptions.map((item) => <tr key={`${item.supplier_id}-${item.delivery_id}`}><td>{item.supplier_id}</td><td>{item.delivery_id}</td><td>{item.message}</td><td>{new Date(item.received_at).toLocaleString("en-ZA")}</td></tr>)}</tbody></table></div></section>}
         <div className="inventory-filters">
-          <label>Search SKU or product<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="SKU or product name" /></label>
-          <label>Location<select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}><option value="all">All locations</option>{locations.map((location) => <option key={location.location_id} value={location.location_id}>{location.name}</option>)}</select></label>
-          <label>Stock status<select value={stockFilter} onChange={(event) => setStockFilter(event.target.value)}><option value="all">All stock</option><option value="low">At or below reorder point</option><option value="out">Out of stock</option></select></label>
+          <label>Search SKU or product<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="SKU or product name" /></label>
+          <label>Location<select value={locationFilter} onChange={(event) => { setLocationFilter(event.target.value); setPage(1); }}><option value="all">All locations</option>{locations.map((location) => <option key={location.location_id} value={location.location_id}>{location.name}</option>)}</select></label>
+          <label>Stock status<select value={stockFilter} onChange={(event) => { setStockFilter(event.target.value); setPage(1); }}><option value="all">All stock</option><option value="low">At or below reorder point</option><option value="out">Out of stock</option></select></label>
         </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>Product / SKU</th><th>Location</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Expired</th><th>Reorder point</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>{filtered.map((item) => {
+            <tbody>{pageItems.map((item) => {
               const status = item.expired_units > 0 ? "Expiry review" : item.available <= 0 ? "Out of stock" : item.available <= item.reorder_point ? "Reorder" : "In stock";
               return <tr key={`${item.sku}-${item.location_id}`}>
                 <td><strong>{item.product?.name ?? item.sku}</strong><small className="inventory-sku">{item.sku}</small></td>
@@ -1478,6 +1560,7 @@ function InventoryView({
           </table>
           {filtered.length === 0 && <p className="empty-state">No inventory rows match these filters.</p>}
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={filtered.length} onPageChange={setPage} />
       </section>
 
       {action && selected && (
@@ -1524,6 +1607,11 @@ function OrdersView({
   const [sourceTrace, setSourceTrace] = useState<OrderTrace | null>(null);
   const [sourceError, setSourceError] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(orders.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageOrders = orders.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
 
   const loadSourceEvent = async (orderId: string) => {
     setSourceLoading(true);
@@ -1549,13 +1637,14 @@ function OrdersView({
         <div className="table-wrap">
           <table>
             <thead><tr><th>Order</th><th>Total</th><th>Province</th><th>Delivery</th></tr></thead>
-            <tbody>{orders.map((order) => (
+            <tbody>{pageOrders.map((order) => (
               <tr className={selectedOrder?.order_id === order.order_id ? "selected" : ""} key={order.order_id} onClick={() => setSelectedOrder(order)}>
                 <td>{order.order_id}</td><td>{money(order.total)}</td><td>{order.province}</td><td>{order.delivery_method === "collect" ? "Click & collect" : "Standard"}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={orders.length} onPageChange={setPage} />
       </article>
       {selectedOrder && (
         <aside className="edit-panel order-detail">
@@ -1613,6 +1702,7 @@ function CustomersView({
   canManage: boolean;
 }) {
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [trace, setTrace] = useState<OrderTrace | null>(null);
   const [traceOrderId, setTraceOrderId] = useState("");
   const [traceError, setTraceError] = useState("");
@@ -1645,6 +1735,10 @@ function CustomersView({
       || customer.email.toLowerCase().includes(query)
       || customer.customer_id.toLowerCase().includes(query);
   });
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / ADMIN_PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+  const safePage = Math.min(page, totalPages);
+  const pageCustomers = filteredCustomers.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE);
 
   const loadTrace = async (orderId: string) => {
     setTraceOrderId(orderId);
@@ -1667,9 +1761,9 @@ function CustomersView({
         <div className="panel-heading">
           <div><h2>Customers</h2><p>{customers.length} profiles in this demo</p></div>
         </div>
-        <label className="customer-search">Search customers<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email or customer ID" /></label>
+        <label className="customer-search">Search customers<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Name, email or customer ID" /></label>
         <div className="customer-list">
-          {filteredCustomers.map((customer) => (
+          {pageCustomers.map((customer) => (
             <button
               className={selectedCustomer?.customer_id === customer.customer_id ? "selected" : ""}
               key={customer.customer_id}
@@ -1682,6 +1776,7 @@ function CustomersView({
           ))}
           {filteredCustomers.length === 0 && <p className="empty-state">No customers match this search.</p>}
         </div>
+        <Pagination page={safePage} totalPages={totalPages} total={filteredCustomers.length} onPageChange={setPage} />
       </article>
 
       {selectedCustomer ? (
@@ -1770,11 +1865,12 @@ function CustomersView({
   );
 }
 
-function MyAccountView({ adminToken, adminName, onNotice, onError }: {
+function MyAccountView({ adminToken, adminName, onNotice, onError, readOnly }: {
   adminToken: string;
   adminName: string;
   onNotice: (notice: string) => void;
   onError: (error: string) => void;
+  readOnly: boolean;
 }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -1810,15 +1906,15 @@ function MyAccountView({ adminToken, adminName, onNotice, onError }: {
 
   return (
     <section className="account-workspace">
-      <article className="panel account-summary"><p className="eyebrow">My account</p><h2>{adminName}</h2><p>Change your password here. You will stay signed in on this device.</p></article>
+      <article className="panel account-summary"><p className="eyebrow">My account</p><h2>{adminName}</h2><p>{readOnly ? "Read-only demo session. You can browse your account, but changes are disabled." : "Change your password here. You will stay signed in on this device."}</p></article>
       <article className="panel account-password-panel">
-        <div className="panel-heading"><div><h2>Change password</h2><p>Enter your current password, then choose a new password of at least 12 characters.</p></div></div>
-        <form className="account-password-form" onSubmit={(event) => void changePassword(event)}>
+        <div className="panel-heading"><div><h2>Change password</h2><p>{readOnly ? "Read-only demo: password changes are disabled." : "Enter your current password, then choose a new password of at least 12 characters."}</p></div></div>
+        {readOnly ? <p className="empty-state">You are in read-only demo mode, so your password cannot be changed.</p> : <form className="account-password-form" onSubmit={(event) => void changePassword(event)}>
           <label>Current password<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required /></label>
           <label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={12} autoComplete="new-password" required /></label>
           <label>Confirm new password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} autoComplete="new-password" required /></label>
           <div className="access-form-actions"><button className="primary" disabled={saving}>{saving ? "Updating…" : "Change password"}</button></div>
-        </form>
+        </form>}
       </article>
     </section>
   );
