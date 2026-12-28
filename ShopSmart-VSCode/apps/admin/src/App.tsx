@@ -607,89 +607,97 @@ function App() {
         </a>
       </aside>
 
-      <main>
-        <header className="page-header">
-          <div><p>ShopSmart operations</p><h1>{page}</h1></div>
+      <div className="admin-main">
+        <header className="topbar">
+          <div className="topbar-left">
+            <div className="topbar-brand"><span>S</span><strong>ShopSmart Admin</strong></div>
+            <p className="role">Role · {hasPermission("access:manage") ? "System administrator" : "Staff user"}</p>
+          </div>
           <div className="header-actions">
             <span className="port-badge">Admin · 5184</span>
             <a className="header-storefront-link" href={STOREFRONT_URL} target="_blank" rel="noreferrer">Storefront · 5183 ↗</a>
             <button className="avatar" aria-label={`Signed in as ${adminName || "Administrator"}`} onClick={logout} title="Sign out">{(adminName || "Administrator").split(" ").map((word) => word[0]).join("").slice(0, 2)}</button>
           </div>
         </header>
-        {notice && <div role="status" className="notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
-        {error && <div role="alert" className="error">{error}</div>}
-        {demoMode && <div role="status" className="demo-banner"><strong>Demo mode · read-only</strong><span>You can browse and click, but changes are disabled.</span><button onClick={() => void logout()}>Exit demo</button></div>}
+        <main className="content">
+          <header className="page-header">
+            <div><p>ShopSmart operations</p><h1>{page}</h1></div>
+          </header>
+          {notice && <div role="status" className="notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
+          {error && <div role="alert" className="error">{error}</div>}
+          {demoMode && <div role="status" className="demo-banner"><strong>Demo mode · read-only</strong><span>You can browse and click, but changes are disabled.</span><button onClick={() => void logout()}>Exit demo</button></div>}
 
-        {!PAGE_ORDER.some((targetPage) => targetPage !== "My account" && canView(targetPage)) && <article className="panel access-denied"><h2>No admin sections assigned</h2><p>Ask a system administrator to grant the permissions required for your role.</p></article>}
+          {!PAGE_ORDER.some((targetPage) => targetPage !== "My account" && canView(targetPage)) && <article className="panel access-denied"><h2>No admin sections assigned</h2><p>Ask a system administrator to grant the permissions required for your role.</p></article>}
 
-        {page === "Dashboard" && dashboard && (
-          <DashboardView dashboard={dashboard} openDataQuality={() => setPage("Data quality")} />
-        )}
-        {page === "Performance" && dashboard && (
-          <PerformanceView dashboard={dashboard} />
-        )}
-        {page === "Catalogue" && (
-          <CatalogueView
-            products={products}
-            activeCount={activeProductCount}
-            canManage={hasPermission("catalogue:manage")}
-            adminToken={adminToken}
-            selectedProduct={selectedProduct}
-            setSelectedProduct={setSelectedProduct}
-            saveProduct={() => void saveProduct()}
-            startAddingProduct={startAddingProduct}
-            isAdding={isAddingProduct}
-            cancelProduct={() => {
-              setSelectedProduct(null);
-              setIsAddingProduct(false);
-            }}
-          />
-        )}
-        {page === "Inventory" && (
-          <InventoryView
-            items={inventory}
-            locations={inventoryLocations}
-            supplierReceiptFeed={supplierReceiptFeed}
-            adminToken={adminToken}
-            canManage={hasPermission("inventory:manage")}
-            refreshInventory={refreshInventory}
-            onNotice={setNotice}
-            onError={setError}
-          />
-        )}
-        {page === "Orders" && (
-          <OrdersView orders={orders} selectedOrder={selectedOrder} setSelectedOrder={setSelectedOrder} adminToken={adminToken} />
-        )}
-        {page === "Customers" && (
-          <CustomersView
-            customers={customers}
-            selectedCustomer={selectedCustomer}
-            setSelectedCustomer={setSelectedCustomer}
-            updateOrderStatus={(orderId, status, collectedBy) => void updateOrderStatus(orderId, status, collectedBy)}
-            updateDeliveryDate={(orderId, dueDate) => void updateDeliveryDate(orderId, dueDate)}
-            adminToken={adminToken}
-            canManage={hasPermission("customers:manage") || hasPermission("orders:manage")}
-          />
-        )}
-        {page === "Support" && (
-          <SupportView adminToken={adminToken} canReply={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
-        )}
-        {page === "Requests" && (
-          <RequestsView adminToken={adminToken} canManage={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
-        )}
-        {page === "AI Agent" && (
-          <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} readOnly={demoMode} />
-        )}
-        {page === "Data quality" && (
-          <DataQualityView records={quarantine} dashboard={dashboard} canManage={hasPermission("data_quality:manage")} busyAction={qualityActionKey} runAction={(id, action) => void runQualityAction(id, action)} />
-        )}
-        {page === "Users" && hasPermission("access:manage") && (
-          <AccessControlView users={adminUsers} permissions={permissionDefinitions} adminToken={adminToken} currentUserId={adminUserId} refreshUsers={refreshAdminUsers} onNotice={setNotice} onError={setError} />
-        )}
-        {page === "My account" && (
-          <MyAccountView adminToken={adminToken} adminName={adminName} onNotice={setNotice} onError={setError} readOnly={demoMode} />
-        )}
-      </main>
+          {page === "Dashboard" && dashboard && (
+            <DashboardView dashboard={dashboard} openDataQuality={() => setPage("Data quality")} />
+          )}
+          {page === "Performance" && dashboard && (
+            <PerformanceView dashboard={dashboard} />
+          )}
+          {page === "Catalogue" && (
+            <CatalogueView
+              products={products}
+              activeCount={activeProductCount}
+              canManage={hasPermission("catalogue:manage")}
+              adminToken={adminToken}
+              selectedProduct={selectedProduct}
+              setSelectedProduct={setSelectedProduct}
+              saveProduct={() => void saveProduct()}
+              startAddingProduct={startAddingProduct}
+              isAdding={isAddingProduct}
+              cancelProduct={() => {
+                setSelectedProduct(null);
+                setIsAddingProduct(false);
+              }}
+            />
+          )}
+          {page === "Inventory" && (
+            <InventoryView
+              items={inventory}
+              locations={inventoryLocations}
+              supplierReceiptFeed={supplierReceiptFeed}
+              adminToken={adminToken}
+              canManage={hasPermission("inventory:manage")}
+              refreshInventory={refreshInventory}
+              onNotice={setNotice}
+              onError={setError}
+            />
+          )}
+          {page === "Orders" && (
+            <OrdersView orders={orders} selectedOrder={selectedOrder} setSelectedOrder={setSelectedOrder} adminToken={adminToken} />
+          )}
+          {page === "Customers" && (
+            <CustomersView
+              customers={customers}
+              selectedCustomer={selectedCustomer}
+              setSelectedCustomer={setSelectedCustomer}
+              updateOrderStatus={(orderId, status, collectedBy) => void updateOrderStatus(orderId, status, collectedBy)}
+              updateDeliveryDate={(orderId, dueDate) => void updateDeliveryDate(orderId, dueDate)}
+              adminToken={adminToken}
+              canManage={hasPermission("customers:manage") || hasPermission("orders:manage")}
+            />
+          )}
+          {page === "Support" && (
+            <SupportView adminToken={adminToken} canReply={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
+          )}
+          {page === "Requests" && (
+            <RequestsView adminToken={adminToken} canManage={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
+          )}
+          {page === "AI Agent" && (
+            <AiAgentView adminToken={adminToken} onError={setError} onNotice={setNotice} readOnly={demoMode} />
+          )}
+          {page === "Data quality" && (
+            <DataQualityView records={quarantine} dashboard={dashboard} canManage={hasPermission("data_quality:manage")} busyAction={qualityActionKey} runAction={(id, action) => void runQualityAction(id, action)} />
+          )}
+          {page === "Users" && hasPermission("access:manage") && (
+            <AccessControlView users={adminUsers} permissions={permissionDefinitions} adminToken={adminToken} currentUserId={adminUserId} refreshUsers={refreshAdminUsers} onNotice={setNotice} onError={setError} />
+          )}
+          {page === "My account" && (
+            <MyAccountView adminToken={adminToken} adminName={adminName} onNotice={setNotice} onError={setError} readOnly={demoMode} />
+          )}
+        </main>
+      </div>
     </div>
   );
 }
