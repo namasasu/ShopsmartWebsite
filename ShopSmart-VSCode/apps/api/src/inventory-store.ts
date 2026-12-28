@@ -19,6 +19,8 @@ export interface InventoryLocation {
   code: string;
   name: string;
   gln: string | null;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface InventoryBalance {
@@ -206,13 +208,17 @@ const DEFAULT_LOCATION: InventoryLocation = {
   location_id: "LOC-JHB-WH",
   code: "JHB-WH",
   name: "Johannesburg warehouse",
-  gln: null
+  gln: null,
+  latitude: -26.2041,
+  longitude: 28.0473
 };
 const SECOND_LOCATION: InventoryLocation = {
   location_id: "LOC-CPT-STORE",
   code: "CPT-STORE",
   name: "Cape Town store",
-  gln: null
+  gln: null,
+  latitude: -33.9249,
+  longitude: 18.4241
 };
 
 const STARTING_UNITS = [42, 18, 24, 12, 16, 20, 14, 18, 22, 25, 12, 15];
@@ -234,8 +240,22 @@ export class InventoryStore {
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         gln TEXT,
+        latitude REAL,
+        longitude REAL,
         active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
       );
+    `);
+    try {
+      this.database.exec("ALTER TABLE inventory_locations ADD COLUMN latitude REAL;");
+    } catch {
+      /* column already exists */
+    }
+    try {
+      this.database.exec("ALTER TABLE inventory_locations ADD COLUMN longitude REAL;");
+    } catch {
+      /* column already exists */
+    }
+    this.database.exec(`
       CREATE TABLE IF NOT EXISTS inventory_movements (
         movement_id TEXT PRIMARY KEY,
         sku TEXT NOT NULL,
@@ -400,13 +420,15 @@ export class InventoryStore {
       }
     }
     this.database.prepare(`
-      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln)
-      VALUES (?, ?, ?, ?)
-    `).run(DEFAULT_LOCATION.location_id, DEFAULT_LOCATION.code, DEFAULT_LOCATION.name, DEFAULT_LOCATION.gln);
+      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln, latitude, longitude)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(DEFAULT_LOCATION.location_id, DEFAULT_LOCATION.code, DEFAULT_LOCATION.name, DEFAULT_LOCATION.gln, DEFAULT_LOCATION.latitude, DEFAULT_LOCATION.longitude);
+    this.database.prepare(`UPDATE inventory_locations SET latitude = ?, longitude = ? WHERE location_id = ?`).run(DEFAULT_LOCATION.latitude, DEFAULT_LOCATION.longitude, DEFAULT_LOCATION.location_id);
     this.database.prepare(`
-      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln)
-      VALUES (?, ?, ?, ?)
-    `).run(SECOND_LOCATION.location_id, SECOND_LOCATION.code, SECOND_LOCATION.name, SECOND_LOCATION.gln);
+      INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln, latitude, longitude)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(SECOND_LOCATION.location_id, SECOND_LOCATION.code, SECOND_LOCATION.name, SECOND_LOCATION.gln, SECOND_LOCATION.latitude, SECOND_LOCATION.longitude);
+    this.database.prepare(`UPDATE inventory_locations SET latitude = ?, longitude = ? WHERE location_id = ?`).run(SECOND_LOCATION.latitude, SECOND_LOCATION.longitude, SECOND_LOCATION.location_id);
   }
 
   initialize(products: Array<{ sku: string }>, seedOrders: InventoryOrder[]): InventoryOrder[] {
@@ -511,7 +533,7 @@ export class InventoryStore {
 
   listLocations(): InventoryLocation[] {
     return this.database.prepare(`
-      SELECT location_id, code, name, gln FROM inventory_locations WHERE active = 1 ORDER BY name
+      SELECT location_id, code, name, gln, latitude, longitude FROM inventory_locations WHERE active = 1 ORDER BY name
     `).all() as unknown as InventoryLocation[];
   }
 

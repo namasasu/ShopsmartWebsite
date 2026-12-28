@@ -1278,6 +1278,16 @@ app.get("/api/admin/inventory/locations", requireAdmin, requirePermission("inven
   response.json(inventoryStore.listLocations());
 });
 
+app.get("/api/collection-points", (_request, response) => {
+  response.json(inventoryStore.listLocations().map((location) => ({
+    id: location.location_id,
+    code: location.code,
+    name: location.name,
+    latitude: location.latitude,
+    longitude: location.longitude
+  })));
+});
+
 app.get("/api/admin/inventory/movements", requireAdmin, requirePermission("inventory:view"), (request, response) => {
   const sku = typeof request.query.sku === "string" ? request.query.sku : undefined;
   const locationId = typeof request.query.location_id === "string" ? request.query.location_id : undefined;

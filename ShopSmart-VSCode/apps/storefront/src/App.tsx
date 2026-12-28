@@ -598,6 +598,7 @@ function App() {
           <a href="#shop">Shop</a>
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
+          <a href="#collection-points">Collection points</a>
         </nav>
         <button className="survey-button" type="button" onClick={() => setQuestionnaireOpen(true)}>Feedback survey</button>
         <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountReturnToCheckout(false); setAccountOpen(true); }}>Account</button>
@@ -780,6 +781,7 @@ function App() {
           </div>
           <p>Choose click &amp; collect at checkout and collect from a participating ShopSmart store.</p>
         </section>
+        <LocationFinder />
       </main>
       )}
 
@@ -1851,6 +1853,233 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
         <span aria-hidden="true">{open ? "×" : "☏"}</span>{open ? "Close chat" : "Chat with us"}
       </button>
     </div>
+  );
+}
+
+interface CollectionPoint {
+  id: string;
+  code: string;
+  name: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function LocationFinder() {
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const [map, setMap] = useState<any>(null);
+  const [points, setPoints] = useState<CollectionPoint[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [position, setPosition] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [permission, setPermission] = useState<"granted" | "denied" | "prompt" | null>(null);
+  const [nearest, setNearest] = useState<CollectionPoint | null>(null);
+
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setPermission("denied");
+      setError("Geolocation is not supported by this browser.");
+      return;
+    }
+    setPermission("prompt");
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((result) => {
+        setPermission(result.state as "granted" | "denied" | "prompt");
+        if (result.state === "granted") {
+          watchCurrentPosition();
+        }
+      })
+      .catch(() => {
+        /* permissions API unavailable; try locating anyway */
+      });
+  }, []);
+
+  const watchCurrentPosition = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPosition({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || "Unable to access your location.");
+        setLoading(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!loading) return;
+    const controller = new AbortController();
+    apiFetch("/api/collection-points", { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Unable to load collection points.");
+        const data = (await res.json()) as CollectionPoint[];
+        setPoints(data);
+        setLoading(false);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Unable to load collection points.");
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [loading]);
+
+  useEffect(() => {
+    if (!position || points.length === 0) {
+      setNearest(null);
+      return;
+    }
+    setNearest(
+      points.reduce(
+        (best, point) => {
+          if (!point.latitude || !point.longitude) return best;
+          const d = haversineKm(position.latitude, position.longitude, point.latitude, point.longitude);
+          return !best || d < best.distance ? { point, distance: d } : best;
+        },
+        null as { point: CollectionPoint; distance: number } | null
+      )?.point ?? null
+    );
+  }, [position, points]);
+
+  useEffect(() => {
+    if (!mapRef.current || points.length === 0) return;
+    const L = (window as any).L;
+    if (!L) return;
+    if (map) {
+      map.remove();
+    }
+    const mapInstance = L.map(mapRef.current, { zoomControl: false }).setView([0, 0], 6);
+    L.control.zoom({ position: "topright" }).addTo(mapInstance);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(mapInstance);
+
+    const markers: any[] = [];
+    const userMarkerIcon = L.icon({
+      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34]
+    });
+    const pointMarkerIcon = L.icon({
+      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34]
+    });
+
+    if (position) {
+      const userMarker = L.marker([position.latitude, position.longitude], { icon: userMarkerIcon }).addTo(mapInstance);
+      userMarker.bindPopup("Your location").openPopup();
+      markers.push(userMarker);
+    }
+
+    const latLngs: Array<[number, number]> = [];
+    points.forEach((point) => {
+      if (!point.latitude || !point.longitude) return;
+      const marker = L.marker([point.latitude, point.longitude], { icon: pointMarkerIcon }).addTo(mapInstance);
+      marker.bindPopup(`<strong>${point.name}</strong><br>${point.code}`);
+      markers.push(marker);
+      latLngs.push([point.latitude, point.longitude]);
+    });
+
+    if (position) {
+      latLngs.push([position.latitude, position.longitude]);
+    }
+    if (latLngs.length > 0) {
+      mapInstance.fitBounds(latLngs, { padding: [60, 60] });
+    }
+
+    setMap(mapInstance);
+    return () => {
+      if (mapInstance) mapInstance.remove();
+    };
+  }, [mapRef.current, points, position]);
+
+  return (
+    <section id="collection-points" aria-labelledby="collection-points-heading">
+      <h2 id="collection-points-heading">Find your nearest collection point</h2>
+      <p>
+        Collect your order at a ShopSmart collection point near you. Allow location access to see
+        the closest option on the map.
+      </p>
+
+      <div className="location-controls">
+        <button
+          className="location-button"
+          disabled={loading}
+          onClick={() => {
+            setPermission("prompt");
+            watchCurrentPosition();
+            setLoading(true);
+          }}
+        >
+          {loading ? "Locating…" : permission === "granted" ? "Use my location" : "Allow location access"}
+        </button>
+        {permission === "denied" && (
+          <span className="location-hint">
+            Location access blocked. Enable it in your browser settings, or choose a point below.
+          </span>
+        )}
+      </div>
+
+      {error && <p className="error">{error}</p>}
+
+      {position && (
+        <p className="location-accuracy">
+          Your location: {position.latitude.toFixed(4)}, {position.longitude.toFixed(4)}
+        </p>
+      )}
+
+      <div className="location-map">
+        <div ref={mapRef} className="leaflet-map" />
+      </div>
+
+      <div className="location-list">
+        {points.length === 0 && (
+          <p className="empty">No collection points available.</p>
+        )}
+        {points.map((point) => {
+          const hasCoords = point.latitude != null && point.longitude != null;
+          const distance =
+            position && hasCoords
+              ? haversineKm(position.latitude, position.longitude, point.latitude!, point.longitude!)
+              : null;
+          const isNearest = nearest?.id === point.id;
+          return (
+            <article
+              key={point.id}
+              className={`location-card ${isNearest ? "nearest" : ""}`}
+            >
+              <header className="location-card-header">
+                <h3>{point.name}</h3>
+                {isNearest && <span className="nearest-badge">Nearest to you</span>}
+                <span className="location-code">{point.code}</span>
+              </header>
+              <p className="location-address">{hasCoords ? `${point.latitude!.toFixed(4)}, ${point.longitude!.toFixed(4)}` : "Coordinates unavailable"}</p>
+              {distance != null && (
+                <p className="location-distance">{distance.toFixed(1)} km away</p>
+              )}
+              {!hasCoords && <p className="location-distance">Distance unavailable</p>}
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
