@@ -292,7 +292,7 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .cart-line { display: flex; justify-content: space-between; gap: 16px; padding: 15px; background: white; border: 1px solid var(--border); border-radius: 8px; }
 .cart-line small { display: block; color: var(--muted); }
 .quantity { display: flex; align-items: center; gap: 10px; }
-.quantity button { width: 32px; height: 32px; border: 1px solid var(--border); background: white; color: var(--ink); }
+.quantity button { width: 32px; height: 32px; border: 1px solid var(--border); background: white; color: #111 !important; }
 .totals { display: grid; gap: 8px; margin: 28px 0; }
 .totals div { display: flex; justify-content: space-between; }
 .totals dt, .totals dd { margin: 0; }
@@ -470,7 +470,7 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
   .drawer { background: #fffaf2; color: #111; }
   .cart-line { background: #fffaf2; color: #111; }
   .cart-line small { color: #53625d; }
-  .quantity button { background: #fff; color: #111; }
+  .quantity button { background: #fff !important; color: #111 !important; }
   .drawer input:not([type="checkbox"]), .drawer select { background: #fff; color: #111; -webkit-text-fill-color: #111; }
   .drawer option { color: #111; }
   .add-button, .filters button { background: #1b3027; color: var(--ink); }
