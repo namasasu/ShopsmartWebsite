@@ -1010,9 +1010,15 @@ app.get("/api/products", (request, response) => {
   const all = publicProducts();
   const category = typeof request.query.category === "string" ? request.query.category : "";
   const subcategory = typeof request.query.subcategory === "string" ? request.query.subcategory : "";
+  const search = typeof request.query.search === "string" ? request.query.search.trim().toLowerCase() : "";
+  const minPrice = typeof request.query.min_price === "string" ? Number.parseFloat(request.query.min_price) : NaN;
+  const maxPrice = typeof request.query.max_price === "string" ? Number.parseFloat(request.query.max_price) : NaN;
   const filtered = all.filter((product) =>
     (!category || category === "All" || product.category === category)
     && (!subcategory || product.subcategory === subcategory)
+    && (!search || product.name.toLowerCase().includes(search) || product.sku.toLowerCase().includes(search) || product.description.toLowerCase().includes(search))
+    && (!Number.isFinite(minPrice) || product.price >= minPrice)
+    && (!Number.isFinite(maxPrice) || product.price <= maxPrice)
   );
   const page = Math.max(1, Number.parseInt(request.query.page as string, 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(request.query.limit as string, 10) || 12));

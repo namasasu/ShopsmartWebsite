@@ -385,6 +385,57 @@ test("demo customer session is read-only", async () => {
   assert.equal(privacy.response.status, 403, "demo customer must not submit privacy requests");
 });
 
+test("catalogue search filters by name, SKU and description", async () => {
+  const all = await publicProducts();
+  const target = all[0];
+  const searchTerm = target.name.slice(0, 4).toLowerCase();
+
+  const byName = await api(`/api/products?search=${encodeURIComponent(searchTerm)}&page=1&limit=100`);
+  assert.equal(byName.response.status, 200);
+  assert.ok(byName.body.items.length > 0, "search by name should return results");
+  assert.ok(byName.body.items.some((item) => item.sku === target.sku), "searched product should appear");
+
+  const bySku = await api(`/api/products?search=${encodeURIComponent(target.sku.slice(0, 4))}&page=1&limit=100`);
+  assert.equal(bySku.response.status, 200);
+  assert.ok(bySku.body.items.some((item) => item.sku === target.sku), "search by SKU should find the product");
+
+  const noMatch = await api(`/api/products?search=${encodeURIComponent("zzznomatch")}&page=1&limit=100`);
+  assert.equal(noMatch.response.status, 200);
+  assert.equal(noMatch.body.items.length, 0, "search with no matches should return empty");
+});
+
+test("catalogue price range filter", async () => {
+  const all = await publicProducts();
+  const prices = all.map((item) => item.price).filter((p) => Number.isFinite(p));
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  const mid = (min + max) / 2;
+
+  const affordable = await api(`/api/products?max_price=${mid}&page=1&limit=100`);
+  assert.equal(affordable.response.status, 200);
+  assert.ok(affordable.body.items.length > 0, "max price filter should return results");
+  assert.ok(affordable.body.items.every((item) => item.price <= mid), "all results should be at or below max price");
+
+  const premium = await api(`/api/products?min_price=${mid}&page=1&limit=100`);
+  assert.equal(premium.response.status, 200);
+  assert.ok(premium.body.items.every((item) => item.price >= mid), "all results should be at or above min price");
+
+  const range = await api(`/api/products?min_price=${min}&max_price=${mid}&page=1&limit=100`);
+  assert.equal(range.response.status, 200);
+  assert.ok(range.body.items.every((item) => item.price >= min && item.price <= mid), "range filter should bound prices");
+});
+
+test("catalogue search combined with category and pagination", async () => {
+  const categories = (await api("/api/products?page=1&limit=100")).body.categories;
+  const category = categories[0];
+  const searchTerm = "a";
+
+  const result = await api(`/api/products?category=${encodeURIComponent(category)}&search=${encodeURIComponent(searchTerm)}&page=1&limit=10`);
+  assert.equal(result.response.status, 200);
+  assert.ok(result.body.items.every((item) => item.category === category), "all results should be in the selected category");
+  assert.ok(result.body.items.length > 0, "category+search should return results");
+});
+
 test("PayFast tampered signature is rejected", async () => {
   const placed = await placeOrder([{ sku: (await publicProducts())[0].sku, quantity: 1 }], "collect", customerToken);
   assert.equal(placed.response.status, 201);

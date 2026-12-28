@@ -118,6 +118,10 @@ a { color: inherit; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters button { border: 1px solid var(--border); background: white; padding: 8px 15px; border-radius: 999px; }
 .filters button.active { background: var(--green); color: white; border-color: var(--green); }
+.filters .search-input { flex: 1 1 220px; min-width: 150px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 999px; background: white; color: var(--ink); }
+.filters .price-filters { display: flex; gap: 8px; align-items: center; }
+.filters .price-filters label { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.filters .price-filters input { width: 70px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: white; color: var(--ink); }
 .subcategory-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: -18px 0 24px; }
 .subcategory-filters button { border: 1px solid var(--border); background: #fff; padding: 7px 13px; border-radius: 999px; color: var(--muted); font-size: .86rem; }
 .subcategory-filters button.active { border-color: var(--green); background: #e8f2ea; color: var(--green); font-weight: 800; }

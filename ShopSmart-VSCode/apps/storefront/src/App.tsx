@@ -138,6 +138,9 @@ function App() {
   const [page, setPage] = useState(1);
   const [category, setCategory] = useState<Category>("All");
   const [subcategory, setSubcategory] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -306,10 +309,13 @@ function App() {
     }).catch(() => setFeedStatus("Local only"));
   };
 
-  const catalogueQuery = (pageNumber: number, categoryValue: Category, subcategoryValue: string) => {
+  const catalogueQuery = (pageNumber: number, categoryValue: Category, subcategoryValue: string, searchValue: string, minPriceValue: string, maxPriceValue: string) => {
     const params = new URLSearchParams({ page: String(pageNumber), limit: String(PAGE_SIZE) });
     if (categoryValue !== "All") params.set("category", categoryValue);
     if (subcategoryValue) params.set("subcategory", subcategoryValue);
+    if (searchValue) params.set("search", searchValue);
+    if (minPriceValue) params.set("min_price", minPriceValue);
+    if (maxPriceValue) params.set("max_price", maxPriceValue);
     return `/api/products?${params.toString()}`;
   };
 
@@ -317,7 +323,7 @@ function App() {
     try {
       const [fullResponse, pageResponse] = await Promise.all([
         apiFetch("/api/products/all", { cache: "no-store" }),
-        apiFetch(catalogueQuery(page, category, subcategory), { cache: "no-store" })
+        apiFetch(catalogueQuery(page, category, subcategory, search, minPrice, maxPrice), { cache: "no-store" })
       ]);
       if (!fullResponse.ok) throw new Error("Unable to load catalogue");
       if (!pageResponse.ok) throw new Error("Unable to load catalogue");
@@ -339,7 +345,7 @@ function App() {
         setApiError(error instanceof Error ? error.message : "Catalogue unavailable");
       }
     }
-  }, [page, category, subcategory]);
+  }, [page, category, subcategory, search, minPrice, maxPrice]);
 
   useEffect(() => {
     void loadCatalogue();
@@ -394,12 +400,18 @@ function App() {
   const selectCategory = (nextCategory: Category) => {
     setCategory(nextCategory);
     setSubcategory("");
+    setSearch("");
+    setMinPrice("");
+    setMaxPrice("");
     setPage(1);
     emit("filter_applied", { category: nextCategory }, "ecom.clickstream");
   };
 
   const selectSubcategory = (nextSubcategory: string) => {
     setSubcategory(nextSubcategory);
+    setSearch("");
+    setMinPrice("");
+    setMaxPrice("");
     setPage(1);
   };
 
@@ -685,6 +697,18 @@ function App() {
               <h2>Shop the shelves</h2>
             </div>
             <div className="filters" aria-label="Product categories">
+              <input
+                className="search-input"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search products by name, SKU or description"
+                aria-label="Search products"
+              />
+              <div className="price-filters" aria-label="Price range">
+                <label>Min <input type="number" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} placeholder="Min" /></label>
+                <label>Max <input type="number" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} placeholder="Max" /></label>
+              </div>
               {categories.map((item) => (
                 <button
                   className={category === item ? "active" : ""}
