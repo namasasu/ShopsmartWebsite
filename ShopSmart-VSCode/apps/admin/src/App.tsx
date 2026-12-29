@@ -339,6 +339,9 @@ function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [qualityActionKey, setQualityActionKey] = useState("");
+  const [developerImage, setDeveloperImage] = useState("");
+  const [developerImageUploading, setDeveloperImageUploading] = useState(false);
+  const [developerImageError, setDeveloperImageError] = useState("");
   const adminAuthorization = { Authorization: `Bearer ${adminToken}` };
   const hasPermission = (permission: string) => adminPermissions.includes(permission);
   const canView = (targetPage: Page) => PAGE_PERMISSIONS[targetPage].some((permission) =>
@@ -596,6 +599,36 @@ function App() {
     }} />;
   }
 
+  const uploadDeveloperImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setDeveloperImageError("Choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setDeveloperImageError("The image must be 5 MB or smaller.");
+      return;
+    }
+    setDeveloperImageUploading(true);
+    setDeveloperImageError("");
+    try {
+      const response = await apiFetch("/api/admin/products/images", {
+        method: "POST",
+        headers: { "Content-Type": file.type, Authorization: `Bearer ${adminToken}` },
+        body: file
+      });
+      const result = await response.json() as { image_url?: string; error?: string };
+      if (!response.ok || !result.image_url) throw new Error(result.error ?? "Image upload failed");
+      setDeveloperImage(result.image_url);
+    } catch (caught: unknown) {
+      setDeveloperImageError(caught instanceof Error ? caught.message : "Image upload failed");
+    } finally {
+      setDeveloperImageUploading(false);
+    }
+  };
+
   return (
     <div className="admin-shell">
       <aside className="sidebar">
@@ -632,6 +665,15 @@ function App() {
         {page === "Biography" && (
           <article className="panel biography-view">
             <div className="panel-heading"><div><h2>Developer Biography</h2><p>About the architect behind ShopSmart Nexus™</p></div></div>
+            <div className="developer-image-section">
+              <label className="developer-image-label">
+                <img className="developer-photo" src={developerImage || "/images/hero.jpg"} alt="Developer profile" />
+                <span className="developer-upload-badge">Upload photo</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadDeveloperImage(event)} disabled={developerImageUploading} />
+              </label>
+              {developerImageUploading && <span className="developer-uploading">Uploading…</span>}
+              {developerImageError && <p className="developer-image-error" role="alert">{developerImageError}</p>}
+            </div>
             <div className="biography-content">
               <h3>About the Architect</h3>
               <p>ShopSmart Nexus™ was designed and engineered by Tatenda Namasasu, a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
