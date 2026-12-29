@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { apiFetch } from "./api";
 
-type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Requests" | "Data quality" | "Users" | "My account" | "AI Agent";
+type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Requests" | "Data quality" | "Users" | "My account" | "AI Agent" | "Biography";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
 
 interface Product {
@@ -294,6 +294,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
 };
 
 const PAGE_PERMISSIONS: Record<Page, string[]> = {
+  Biography: [],
   Dashboard: ["dashboard:view"],
   Performance: ["performance:view"],
   Catalogue: ["catalogue:view", "catalogue:manage"],
@@ -307,7 +308,7 @@ const PAGE_PERMISSIONS: Record<Page, string[]> = {
   "AI Agent": ["support:view", "support:reply"],
   "My account": []
 };
-const PAGE_ORDER: Page[] = ["Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "Requests", "AI Agent", "Data quality", "Users", "My account"];
+const PAGE_ORDER: Page[] = ["Biography", "Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "Requests", "AI Agent", "Data quality", "Users", "My account"];
 const firstPermittedPage = (permissions: string[]): Page => PAGE_ORDER.find((page) =>
   PAGE_PERMISSIONS[page].some((permission) => permissions.includes(permission)
     || (permission.endsWith(":view") && permissions.includes(`${permission.split(":")[0]}:manage`)))
@@ -611,19 +612,6 @@ function App() {
         <a className="storefront-link" href={ STOREFRONT_URL } target="_blank" rel="noreferrer">
           Storefront · 5183 <span>↗</span>
         </a>
-        <article className="dev-bio">
-          <h3>Developer biography</h3>
-          <p><strong>About the Architect</strong></p>
-          <p>ShopSmart Nexus™ was designed and engineered by a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
-          <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
-          <p><strong>How ShopSmart Nexus™ Works (End-to-End Architecture)</strong></p>
-          <ul>
-            <li><strong>Upstream Governance &amp; Operational Interfaces (React &amp; Node.js):</strong> Both the ShopSmart Nexus™ customer storefront and the administrative control plane enforce strict input validation, standardized date/time formats, and schema rules at the point of entry—preventing malformed records before they reach storage.</li>
-            <li><strong>Transactional Data Layer (Relational &amp; NoSQL Storage):</strong> Core ordering and inventory services operate on structured, constraint-enforced data models designed for transactional integrity, fast catalog pagination, and seamless Change Data Capture (CDC).</li>
-            <li><strong>Automated Cloud Ingestion &amp; Medallion Lakehouse (Azure &amp; Databricks):</strong> Operational changes flow via scheduled CDC pipelines into a governed Bronze, Silver, and Gold Delta Lake architecture on Databricks, orchestrated declaratively using Databricks Asset Bundles (YAML).</li>
-            <li><strong>Centralized Lineage &amp; Compliance (Unity Catalog):</strong> Every dataset is governed end-to-end through Databricks Unity Catalog, providing centralized access control, audit-ready lineage, and reliable Gold-layer metrics for executive reporting.</li>
-          </ul>
-        </article>
       </aside>
 
       <main>
@@ -641,6 +629,23 @@ function App() {
 
         {!PAGE_ORDER.some((targetPage) => targetPage !== "My account" && canView(targetPage)) && <article className="panel access-denied"><h2>No admin sections assigned</h2><p>Ask a system administrator to grant the permissions required for your role.</p></article>}
 
+        {page === "Biography" && (
+          <article className="panel biography-view">
+            <div className="panel-heading"><div><h2>Developer Biography</h2><p>About the architect behind ShopSmart Nexus™</p></div></div>
+            <div className="biography-content">
+              <h3>About the Architect</h3>
+              <p>ShopSmart Nexus™ was designed and engineered by a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
+              <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
+              <h4>How ShopSmart Nexus™ Works (End-to-End Architecture)</h4>
+              <ul>
+                <li><strong>Upstream Governance &amp; Operational Interfaces (React &amp; Node.js):</strong> Both the ShopSmart Nexus™ customer storefront and the administrative control plane enforce strict input validation, standardized date/time formats, and schema rules at the point of entry—preventing malformed records before they reach storage.</li>
+                <li><strong>Transactional Data Layer (Relational &amp; NoSQL Storage):</strong> Core ordering and inventory services operate on structured, constraint-enforced data models designed for transactional integrity, fast catalog pagination, and seamless Change Data Capture (CDC).</li>
+                <li><strong>Automated Cloud Ingestion &amp; Medallion Lakehouse (Azure &amp; Databricks):</strong> Operational changes flow via scheduled CDC pipelines into a governed Bronze, Silver, and Gold Delta Lake architecture on Databricks, orchestrated declaratively using Databricks Asset Bundles (YAML).</li>
+                <li><strong>Centralized Lineage &amp; Compliance (Unity Catalog):</strong> Every dataset is governed end-to-end through Databricks Unity Catalog, providing centralized access control, audit-ready lineage, and reliable Gold-layer metrics for executive reporting.</li>
+              </ul>
+            </div>
+          </article>
+        )}
         {page === "Dashboard" && dashboard && (
           <DashboardView dashboard={dashboard} openDataQuality={() => setPage("Data quality")} />
         )}

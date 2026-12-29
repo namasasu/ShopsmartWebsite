@@ -42,12 +42,13 @@ button { cursor: pointer; color: inherit; }
 .region { margin-top: auto; padding: 12px; background: #ffffff12; border-radius: 6px; font-size: .78rem; }
 .storefront-link { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding: 11px 12px; border: 1px solid #ffffff33; border-radius: 6px; color: #dbe7e1; text-decoration: none; font-size: .78rem; font-weight: 800; }
 .storefront-link:hover { background: #ffffff12; color: white; }
-.dev-bio { margin-top: 18px; padding: 12px; border-radius: 6px; background: #ffffff0d; color: #eef4f0; font-size: .8rem; line-height: 1.45; }
-.dev-bio h3 { margin: 0 0 8px; font-size: .95rem; text-transform: uppercase; letter-spacing: .08em; color: #e8b44d; }
-.dev-bio p { margin: 6px 0; }
-.dev-bio strong { color: #ffffff; }
-.dev-bio ul { margin: 6px 0 0 14px; padding: 0; color: #dbe7e1; }
-.dev-bio li { margin: 5px 0; line-height: 1.4; }
+.biography-view { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.biography-content { max-width: 860px; margin: 0 auto; padding: 24px; color: var(--ink); line-height: 1.6; }
+.biography-content h3 { margin: 0 0 10px; font-size: 1.5rem; color: var(--green2); }
+.biography-content p { margin: 8px 0; }
+.biography-content h4 { margin: 16px 0 8px; font-size: 1.05rem; color: var(--green2); }
+.biography-content ul { margin: 6px 0 0 18px; padding: 0; }
+.biography-content li { margin: 7px 0; line-height: 1.55; }
 
 main { min-width: 0; padding: 34px clamp(20px, 4vw, 58px) 70px; }
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
