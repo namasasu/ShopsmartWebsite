@@ -2150,13 +2150,6 @@ function DataQualityView({ records, dashboard, canManage, busyAction, runAction 
   const [selectedRecordId, setSelectedRecordId] = useState(records[0]?.id ?? "");
   const selectedRecord = records.find((record) => record.id === selectedRecordId) ?? records[0];
   const [selectedRootCause, setSelectedRootCause] = useState<QuarantineRecord["root_cause"]>(selectedRecord?.root_cause ?? "Source defect");
-  const [dataQualityPage, setDataQualityPage] = useState(1);
-  const dataQualityTotalPages = Math.max(1, Math.ceil(records.length / ADMIN_PAGE_SIZE));
-  const pageRecords = records.slice((dataQualityPage - 1) * ADMIN_PAGE_SIZE, dataQualityPage * ADMIN_PAGE_SIZE);
-
-  useEffect(() => {
-    if (dataQualityPage > dataQualityTotalPages) setDataQualityPage(dataQualityTotalPages);
-  }, [dataQualityPage, dataQualityTotalPages]);
 
   useEffect(() => {
     if (records.length > 0 && !records.some((record) => record.id === selectedRecordId)) {
@@ -2188,7 +2181,7 @@ function DataQualityView({ records, dashboard, canManage, busyAction, runAction 
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Record</th><th>Source</th><th>Failed rule</th><th>Severity</th><th>Root cause</th><th>Status</th></tr></thead>
-                <tbody>{pageRecords.map((record) => (
+                <tbody>{records.map((record) => (
                   <tr
                     key={record.id}
                     className={selectedRecord?.id === record.id ? "selected-record" : ""}
@@ -2207,7 +2200,6 @@ function DataQualityView({ records, dashboard, canManage, busyAction, runAction 
                 ))}</tbody>
               </table>
             </div>
-            <Pagination page={dataQualityPage} totalPages={dataQualityTotalPages} total={records.length} onPageChange={setDataQualityPage} />
           </article>
           {selectedRecord ? (
             <article className="panel selected-record-review">
