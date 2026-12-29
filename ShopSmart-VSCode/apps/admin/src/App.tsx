@@ -343,7 +343,7 @@ function App() {
   const hasPermission = (permission: string) => adminPermissions.includes(permission);
   const canView = (targetPage: Page) => PAGE_PERMISSIONS[targetPage].some((permission) =>
     hasPermission(permission) || (permission.endsWith(":view") && hasPermission(`${permission.split(":")[0]}:manage`))
-  ) || targetPage === "My account";
+  ) || targetPage === "My account" || targetPage === "Biography";
 
   useEffect(() => {
     if (!adminToken) return;
