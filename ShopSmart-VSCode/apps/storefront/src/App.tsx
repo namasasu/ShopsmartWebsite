@@ -591,16 +591,7 @@ function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ShopSmart Nexus home">
-          <span className="brand-mark">
-            <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true" focusable="false">
-              <rect x="4" y="9" width="24" height="19" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
-              <path d="M10 9 V6 a6 6 0 0 1 12 0 V9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              <circle cx="12" cy="19" r="1.7" fill="#ffffff" />
-              <circle cx="20" cy="19" r="1.7" fill="#ffffff" />
-              <circle cx="16" cy="23" r="1.7" fill="#ffffff" />
-              <path d="M12 19 L20 19 M16 23 L12 19 M16 23 L20 19" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
-            </svg>
-          </span>
+          <span className="brand-mark">S</span>
           <span>ShopSmart Nexus™</span>
         </a>
         <nav aria-label="Primary">
