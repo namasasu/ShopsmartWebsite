@@ -811,7 +811,7 @@ function App() {
       <section className="developer-bio">
         <article className="bio-card">
           <h3>About the Architect</h3>
-          <p>ShopSmart Nexus™ was designed and engineered by a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
+          <p>ShopSmart Nexus™ was designed and engineered by Tatenda Namasasu, a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
           <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
           <h4>How ShopSmart Nexus™ Works (End-to-End Architecture)</h4>
           <ul>
