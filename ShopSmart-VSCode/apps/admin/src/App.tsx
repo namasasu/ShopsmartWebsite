@@ -12,6 +12,9 @@ interface Product {
   price: number;
   wasPrice: number | null;
   image: string;
+  images?: string[];
+  colors?: string[];
+  sizes?: string[];
   status: "Active" | "Hidden";
   gtin?: string | null;
 }
@@ -421,6 +424,9 @@ function App() {
         wasPrice: selectedProduct.wasPrice,
         description: "New ShopSmart product",
         image: selectedProduct.image,
+        images: selectedProduct.images ?? [],
+        colors: selectedProduct.colors ?? [],
+        sizes: selectedProduct.sizes ?? [],
         status: selectedProduct.status,
         gtin: selectedProduct.gtin ?? null
       })
@@ -1373,6 +1379,9 @@ function CatalogueView({
           <div className="edit-photo"><img src={selectedProduct.image} alt={selectedProduct.name} /><span>{selectedProduct.category}</span></div>
           <label className="product-image-upload">Product image<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadProductImage(event)} disabled={imageUploading} /><small>{imageUploading ? "Uploading…" : "PNG, JPEG, or WebP · up to 5 MB"}</small></label>
           {imageUploadError && <p className="product-image-error" role="alert">{imageUploadError}</p>}
+          <label>Additional images (comma-separated URLs)<input value={(selectedProduct.images ?? []).join(", ")} onChange={(event) => setSelectedProduct({ ...selectedProduct, images: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} placeholder="/api/product-images/a.jpg, /api/product-images/b.jpg" /></label>
+          <label>Colors (comma-separated)<input value={(selectedProduct.colors ?? []).join(", ")} onChange={(event) => setSelectedProduct({ ...selectedProduct, colors: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} placeholder="Red, Blue, Green" /></label>
+          <label>Sizes (comma-separated)<input value={(selectedProduct.sizes ?? []).join(", ")} onChange={(event) => setSelectedProduct({ ...selectedProduct, sizes: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} placeholder="S, M, L, XL" /></label>
           {isAdding && <label>SKU<input value={selectedProduct.sku} onChange={(event) => setSelectedProduct({ ...selectedProduct, sku: event.target.value.toUpperCase() })} required /></label>}
           <label>GTIN (optional)<input inputMode="numeric" value={selectedProduct.gtin ?? ""} onChange={(event) => setSelectedProduct({ ...selectedProduct, gtin: event.target.value || null })} placeholder="8, 12, 13 or 14 digits" /></label>
           <label>Name<input value={selectedProduct.name} onChange={(event) => setSelectedProduct({ ...selectedProduct, name: event.target.value })} required /></label>

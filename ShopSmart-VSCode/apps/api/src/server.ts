@@ -43,6 +43,9 @@ interface Product {
   wasPrice: number | null;
   description: string;
   image: string;
+  images?: string[];
+  colors?: string[];
+  sizes?: string[];
   status: "Active" | "Hidden";
   gtin?: string | null;
 }
@@ -2514,6 +2517,18 @@ function normalizeGtin(value: unknown, currentSku: string) {
   return gtin;
 }
 
+function normalizeStringArray(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (value === null) return [];
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof value === "string") {
+    return value.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  throw new InventoryError("Expected a list of text values");
+}
+
 app.post("/api/admin/products/images", requireAdmin, requirePermission("catalogue:manage"), express.raw({ type: "image/*", limit: "5mb" }), async (request, response) => {
   if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
     response.status(400).json({ error: "Choose a PNG, JPEG, or WebP image to upload" });
@@ -2543,7 +2558,7 @@ app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue
     response.status(404).json({ error: "Product not found" });
     return;
   }
-  const body = request.body as Partial<Pick<Product, "name" | "image" | "price" | "wasPrice" | "status" | "gtin">>;
+  const body = request.body as Partial<Pick<Product, "name" | "image" | "images" | "colors" | "sizes" | "price" | "wasPrice" | "status" | "gtin">>;
   if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120)) {
     response.status(400).json({ error: "Product name must be between 1 and 120 characters." });
     return;
@@ -2570,6 +2585,9 @@ app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue
     ...product,
     ...(body.name !== undefined ? { name: body.name.trim() } : {}),
     ...(body.image !== undefined ? { image: body.image.trim() } : {}),
+    ...(body.images !== undefined ? { images: normalizeStringArray(body.images) } : {}),
+    ...(body.colors !== undefined ? { colors: normalizeStringArray(body.colors) } : {}),
+    ...(body.sizes !== undefined ? { sizes: normalizeStringArray(body.sizes) } : {}),
     ...(body.price !== undefined ? { price: roundMoney(body.price) } : {}),
     ...(body.wasPrice !== undefined ? { wasPrice: body.wasPrice === null ? null : roundMoney(body.wasPrice) } : {}),
     ...(gtin !== undefined ? { gtin } : {}),
@@ -2613,6 +2631,9 @@ app.post("/api/admin/products", requireAdmin, requirePermission("catalogue:manag
     wasPrice: body.wasPrice == null ? null : roundMoney(body.wasPrice),
     description: body.description?.trim() || "New ShopSmart product",
     image: body.image?.trim() || "/images/hero.jpg",
+    images: normalizeStringArray(body.images),
+    colors: normalizeStringArray(body.colors),
+    sizes: normalizeStringArray(body.sizes),
     status: body.status === "Hidden" ? "Hidden" : "Active",
     gtin: gtin ?? null
   };

@@ -70,6 +70,9 @@ export interface Product {
   wasPrice: number | null;
   description: string;
   image: string;
+  images?: string[];
+  colors?: string[];
+  sizes?: string[];
   status: "Active" | "Hidden";
   gtin?: string | null;
 }

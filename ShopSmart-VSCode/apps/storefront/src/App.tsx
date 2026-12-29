@@ -13,6 +13,9 @@ interface Product {
   wasPrice: number | null;
   description: string;
   image: string;
+  images?: string[];
+  colors?: string[];
+  sizes?: string[];
   status: "Active" | "Hidden";
   available_quantity: number;
 }
@@ -146,6 +149,7 @@ function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [step, setStep] = useState<"cart" | "checkout" | "confirmation">("cart");
   const [quickView, setQuickView] = useState<Product | null>(null);
+  const [quickViewImage, setQuickViewImage] = useState<string | null>(null);
   const [orderId, setOrderId] = useState("");
   const [orderEmailStatus, setOrderEmailStatus] = useState<"sent" | "not_configured" | "failed">("not_configured");
   const [paymentStatusMessage, setPaymentStatusMessage] = useState("");
@@ -422,6 +426,7 @@ function App() {
 
   const openQuickView = (product: Product) => {
     setQuickView(product);
+    setQuickViewImage(product.image);
     emit("product_view", { sku: product.sku, unit_price: product.price }, "ecom.clickstream");
   };
 
@@ -846,10 +851,31 @@ function App() {
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setQuickView(null)}>
           <section className="quick-view" role="dialog" aria-modal="true" aria-labelledby="quick-view-title" onMouseDown={(event) => event.stopPropagation()}>
             <button className="close" onClick={() => setQuickView(null)} aria-label="Close quick view">×</button>
-            <img className="quick-view-photo" src={quickView.image} alt={quickView.name} />
+            <img className="quick-view-photo" src={quickViewImage ?? quickView.image} alt={quickView.name} />
+            {(quickView.images?.length ?? 0) > 0 && (
+              <div className="quick-view-gallery">
+                {[quickView.image, ...(quickView.images ?? [])].map((src, index) => (
+                  <button key={`${src}-${index}`} type="button" className={quickViewImage === src ? "active" : ""} onClick={() => setQuickViewImage(src)}>
+                    <img src={src} alt={`${quickView.name} ${index + 1}`} loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="eyebrow">{quickView.category}</p>
             <h2 id="quick-view-title">{quickView.name}</h2>
             <p>{quickView.description}</p>
+            {(quickView.colors?.length ?? 0) > 0 && (
+              <div className="quick-view-options">
+                <span>Color</span>
+                {(quickView.colors ?? []).map((color) => <button key={color} type="button" className="option-pill">{color}</button>)}
+              </div>
+            )}
+            {(quickView.sizes?.length ?? 0) > 0 && (
+              <div className="quick-view-options">
+                <span>Size</span>
+                {(quickView.sizes ?? []).map((size) => <button key={size} type="button" className="option-pill">{size}</button>)}
+              </div>
+            )}
             <strong className="modal-price">{money(quickView.price)}</strong>
             <button className="primary" disabled={quickView.available_quantity <= (cart.find((line) => line.sku === quickView.sku)?.quantity ?? 0)} onClick={() => { addToCart(quickView.sku); setQuickView(null); }}>{quickView.available_quantity <= (cart.find((line) => line.sku === quickView.sku)?.quantity ?? 0) ? "Out of stock" : "Add to cart"}</button>
           </section>
