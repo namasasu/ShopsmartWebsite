@@ -252,6 +252,13 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .footer-links a, .footer-links button { border: 0; padding: 0; background: transparent; color: var(--green); text-decoration: none; font-weight: 800; }
 .footer-meta { display: grid; justify-items: end; gap: 5px; }
 .footer-meta a { color: var(--green-light); font-weight: 900; }
+.developer-bio { padding: 42px clamp(20px, 5vw, 72px) 72px; background: #ede8dc; border-top: 1px solid var(--border); }
+.developer-bio .bio-card { max-width: 860px; margin: 0 auto; background: #ffffff; border: 1px solid var(--border); border-radius: 12px; padding: 28px 32px; box-shadow: 0 8px 26px rgba(23,55,45,0.06); }
+.developer-bio h3 { margin: 0 0 10px; font-size: 1.5rem; color: var(--green2); }
+.developer-bio p { margin: 8px 0; color: var(--ink); line-height: 1.55; }
+.developer-bio h4 { margin: 16px 0 8px; font-size: 1.05rem; color: var(--green2); }
+.developer-bio ul { margin: 6px 0 0 18px; padding: 0; color: var(--ink); }
+.developer-bio li { margin: 7px 0; line-height: 1.55; }
 
 .privacy-modal {
   width: min(680px, calc(100vw - 32px));

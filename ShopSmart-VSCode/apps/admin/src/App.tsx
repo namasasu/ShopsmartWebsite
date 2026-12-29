@@ -611,6 +611,19 @@ function App() {
         <a className="storefront-link" href={ STOREFRONT_URL } target="_blank" rel="noreferrer">
           Storefront · 5183 <span>↗</span>
         </a>
+        <article className="dev-bio">
+          <h3>Developer biography</h3>
+          <p><strong>About the Architect</strong></p>
+          <p>ShopSmart Nexus™ was designed and engineered by a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
+          <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
+          <p><strong>How ShopSmart Nexus™ Works (End-to-End Architecture)</strong></p>
+          <ul>
+            <li><strong>Upstream Governance &amp; Operational Interfaces (React &amp; Node.js):</strong> Both the ShopSmart Nexus™ customer storefront and the administrative control plane enforce strict input validation, standardized date/time formats, and schema rules at the point of entry—preventing malformed records before they reach storage.</li>
+            <li><strong>Transactional Data Layer (Relational &amp; NoSQL Storage):</strong> Core ordering and inventory services operate on structured, constraint-enforced data models designed for transactional integrity, fast catalog pagination, and seamless Change Data Capture (CDC).</li>
+            <li><strong>Automated Cloud Ingestion &amp; Medallion Lakehouse (Azure &amp; Databricks):</strong> Operational changes flow via scheduled CDC pipelines into a governed Bronze, Silver, and Gold Delta Lake architecture on Databricks, orchestrated declaratively using Databricks Asset Bundles (YAML).</li>
+            <li><strong>Centralized Lineage &amp; Compliance (Unity Catalog):</strong> Every dataset is governed end-to-end through Databricks Unity Catalog, providing centralized access control, audit-ready lineage, and reliable Gold-layer metrics for executive reporting.</li>
+          </ul>
+        </article>
       </aside>
 
       <main>
