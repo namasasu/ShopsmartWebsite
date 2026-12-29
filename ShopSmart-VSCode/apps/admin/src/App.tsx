@@ -592,7 +592,19 @@ function App() {
   return (
     <div className="admin-shell">
       <aside className="sidebar">
-        <div className="brand"><span>S</span><strong>ShopSmart Admin</strong></div>
+        <div className="brand">
+          <span>
+            <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true" focusable="false">
+              <rect x="4" y="9" width="24" height="19" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
+              <path d="M10 9 V6 a6 6 0 0 1 12 0 V9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="12" cy="19" r="1.7" fill="#ffffff" />
+              <circle cx="20" cy="19" r="1.7" fill="#ffffff" />
+              <circle cx="16" cy="23" r="1.7" fill="#ffffff" />
+              <path d="M12 19 L20 19 M16 23 L12 19 M16 23 L20 19" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
+          </span>
+          <strong>ShopSmart Nexus Admin</strong>
+        </div>
         <p className="role">Role · {hasPermission("access:manage") ? "System administrator" : "Staff user"}</p>
         <nav aria-label="Admin navigation">
         {PAGE_ORDER.filter(canView).map((item) => (
@@ -1099,7 +1111,19 @@ function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name
   return (
     <main className="admin-login-page">
       <section className="admin-login-card">
-        <div className="admin-login-brand"><span>S</span><div><strong>ShopSmart Admin</strong><small>Operations console</small></div></div>
+        <div className="admin-login-brand">
+          <span>
+            <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true" focusable="false">
+              <rect x="4" y="9" width="24" height="19" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
+              <path d="M10 9 V6 a6 6 0 0 1 12 0 V9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="12" cy="19" r="1.7" fill="#ffffff" />
+              <circle cx="20" cy="19" r="1.7" fill="#ffffff" />
+              <circle cx="16" cy="23" r="1.7" fill="#ffffff" />
+              <path d="M12 19 L20 19 M16 23 L12 19 M16 23 L20 19" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
+          </span>
+          <div><strong>ShopSmart Nexus Admin</strong><small>Operations console</small></div>
+        </div>
         <p className="eyebrow">Secure administration</p>
         <h1>Welcome back.</h1>
         <p>Sign in to manage catalogue, orders, customers and platform performance.</p>
