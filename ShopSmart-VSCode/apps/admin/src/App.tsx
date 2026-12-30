@@ -631,7 +631,9 @@ function App() {
 
         {page === "Biography" && (
           <article className="panel biography-view">
+            {/* Biography page header */}
             <div className="panel-heading"><div><h2>Developer Biography</h2><p>About the architect behind ShopSmart Nexus™</p></div></div>
+            {/* Tatenda Namasasu profile picture */}
             <div className="developer-image-section">
               <img className="developer-photo" src="/images/Tatenda.jpg" alt="Tatenda Namasasu" />
             </div>

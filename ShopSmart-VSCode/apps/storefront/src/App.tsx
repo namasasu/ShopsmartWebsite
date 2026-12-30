@@ -601,6 +601,7 @@ function App() {
           <span>ShopSmart Nexus™</span>
         </a>
         <nav aria-label="Primary">
+          {/* Developer Bio button - opens biography modal with Tatenda Namasasu's profile */}
           <button type="button" onClick={() => setBioOpen(true)}>Developer Bio</button>
           <a href="#shop">Shop</a>
           <a href="#categories">Categories</a>
@@ -810,12 +811,14 @@ function App() {
         </div>
       </footer>
 
+      {/* Developer Biography Modal - displays Tatenda Namasasu's profile and end-to-end architecture overview */}
       {bioOpen && (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setBioOpen(false)}>
           <section className="bio-modal" role="dialog" aria-modal="true" aria-labelledby="bio-title" onMouseDown={(event) => event.stopPropagation()}>
             <button className="close" onClick={() => setBioOpen(false)} aria-label="Close biography">×</button>
             <section className="developer-bio">
               <article className="bio-card">
+                {/* Tatenda Namasasu profile picture */}
                 <div className="bio-photo-section">
                   <img className="bio-photo" src="/images/Tatenda.jpg" alt="Tatenda Namasasu" />
                 </div>
