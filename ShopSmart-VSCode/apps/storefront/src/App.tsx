@@ -816,6 +816,9 @@ function App() {
             <button className="close" onClick={() => setBioOpen(false)} aria-label="Close biography">×</button>
             <section className="developer-bio">
               <article className="bio-card">
+                <div className="bio-photo-section">
+                  <img className="bio-photo" src="/images/Tatenda.jpg" alt="Tatenda Namasasu" />
+                </div>
                 <h3 id="bio-title">About the Architect</h3>
                 <p>ShopSmart Nexus™ was designed and engineered by Tatenda Namasasu, a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
                 <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
