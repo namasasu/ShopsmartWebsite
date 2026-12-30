@@ -37,7 +37,7 @@ button { cursor: pointer; color: inherit; }
 .brand span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 900; }
 .role { margin: 26px 8px 12px; color: #b8c9c1; font-size: .82rem; }
 .sidebar nav { display: grid; gap: 6px; }
-.sidebar nav button { border: 0; border-radius: 6px; padding: 11px 12px; background: transparent; color: #ffffff; text-align: left; font-weight: 700; }
+.sidebar nav button { border: 0; border-radius: 6px; padding: 11px 12px; background: transparent; color: #dbe7e1; text-align: left; font-weight: 700; }
 .sidebar nav button.active { background: white; color: var(--green); }
 .region { margin-top: auto; padding: 12px; background: #ffffff12; border-radius: 6px; font-size: .78rem; }
 .storefront-link { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding: 11px 12px; border: 1px solid #ffffff33; border-radius: 6px; color: #dbe7e1; text-decoration: none; font-size: .78rem; font-weight: 800; }
@@ -555,7 +555,7 @@ tbody tr:hover, tbody tr.selected { background: #edf5f1; }
   .sidebar { padding: 20px 10px; }
   .brand strong, .role, .region { display: none; }
   .brand { justify-content: center; }
-  .sidebar nav button { text-align: center; font-size: .7rem; color: #ffffff; }
+  .sidebar nav button { text-align: center; font-size: .7rem; }
   .storefront-link { justify-content: center; padding: 10px; }
   .storefront-link { font-size: 0; }
   .storefront-link span { font-size: 1rem; }
