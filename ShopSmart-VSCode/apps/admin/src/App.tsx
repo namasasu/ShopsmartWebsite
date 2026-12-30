@@ -1,3 +1,6 @@
+// Admin Application - ShopSmart Nexus Operations Console
+// Manages admin authentication, navigation, and all admin views
+
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { apiFetch } from "./api";

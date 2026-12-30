@@ -1,3 +1,6 @@
+// Storefront Application - ShopSmart Nexus Customer Shopping Experience
+// Manages product catalog, cart, checkout, customer accounts, and collection points
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "./api";
 

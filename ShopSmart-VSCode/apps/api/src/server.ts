@@ -1,3 +1,6 @@
+// API Server - ShopSmart Nexus Backend
+// Express server handling products, orders, customers, admin, and AI agent endpoints
+
 import cors from "cors";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -998,6 +1001,8 @@ app.get("/api/payments/orders/:orderId", (request, response) => {
   response.json({ order_id: order.order_id, status: order.status, payment_status: order.payment_status ?? "not_required" });
 });
 
+// Returns products available to the public (excludes hidden products)
+// Adds available_quantity from inventory store to each product
 function publicProducts(): Array<Product & { available_quantity: number }> {
   const availability = new Map(inventoryStore.listBalances()
     .filter((balance) => balance.location_id === "LOC-JHB-WH")
@@ -2552,6 +2557,7 @@ app.post("/api/admin/products/images", requireAdmin, requirePermission("catalogu
   response.status(201).json({ image_url: `/api/product-images/${filename}` });
 });
 
+// PATCH /api/admin/products/:sku - Update an existing product
 app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue:manage"), (request, response) => {
   const product = products.find((item) => item.sku === request.params.sku);
   if (!product) {
@@ -2598,6 +2604,7 @@ app.patch("/api/admin/products/:sku", requireAdmin, requirePermission("catalogue
   response.json(product);
 });
 
+// POST /api/admin/products - Create a new product
 app.post("/api/admin/products", requireAdmin, requirePermission("catalogue:manage"), (request, response) => {
   const body = request.body as Partial<Product>;
   const sku = typeof body.sku === "string" ? body.sku.trim().toUpperCase() : "";

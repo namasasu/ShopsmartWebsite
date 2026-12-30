@@ -1,3 +1,6 @@
+// Inventory data types and storage layer for ShopSmart Nexus.
+// Manages products, inventory balances, movements, locations, and orders using SQLite.
+
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -61,6 +64,7 @@ export interface InventoryOrder {
   created_at: string;
 }
 
+// Product catalog item with pricing, images, colors, and sizes
 export interface Product {
   sku: string;
   name: string;
@@ -227,6 +231,8 @@ const SECOND_LOCATION: InventoryLocation = {
 const STARTING_UNITS = [42, 18, 24, 12, 16, 20, 14, 18, 22, 25, 12, 15];
 const REORDER_POINTS = [12, 8, 10, 4, 6, 8, 5, 6, 6, 8, 4, 5];
 
+// InventoryStore - manages all inventory data in SQLite database
+// Handles products, balances, movements, locations, and orders
 export class InventoryStore {
   private readonly database: DatabaseSync;
   private readonly locationId = DEFAULT_LOCATION.location_id;
@@ -527,6 +533,8 @@ export class InventoryStore {
     return products;
   }
 
+  // Save or update a product in the catalogue_products table
+  // Stores the entire product as a JSON payload
   saveCatalogueProduct<T extends { sku: string }>(product: T) {
     this.database.prepare(`
       INSERT INTO catalogue_products(sku, payload, updated_at) VALUES (?, ?, ?)
