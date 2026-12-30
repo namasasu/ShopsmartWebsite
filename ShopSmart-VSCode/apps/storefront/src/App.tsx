@@ -167,6 +167,7 @@ function App() {
   const [verifiedCustomerEmail, setVerifiedCustomerEmail] = useState("");
   const [customerToken, setCustomerToken] = useState(() => sessionStorage.getItem("shopsmart_customer_token") ?? "");
   const [demoMode, setDemoMode] = useState(false);
+  const [bioOpen, setBioOpen] = useState(false);
   const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(null);
   const [form, setForm] = useState({
     fullName: "",
@@ -600,6 +601,7 @@ function App() {
           <span>ShopSmart Nexus™</span>
         </a>
         <nav aria-label="Primary">
+          <button type="button" onClick={() => setBioOpen(true)}>Developer Bio</button>
           <a href="#shop">Shop</a>
           <a href="#categories">Categories</a>
           <a href="#stores">Stores</a>
@@ -808,20 +810,27 @@ function App() {
         </div>
       </footer>
 
-      <section className="developer-bio">
-        <article className="bio-card">
-          <h3>About the Architect</h3>
-          <p>ShopSmart Nexus™ was designed and engineered by Tatenda Namasasu, a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
-          <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
-          <h4>How ShopSmart Nexus™ Works (End-to-End Architecture)</h4>
-          <ul>
-            <li><strong>Upstream Governance &amp; Operational Interfaces (React &amp; Node.js):</strong> Both the ShopSmart Nexus™ customer storefront and the administrative control plane enforce strict input validation, standardized date/time formats, and schema rules at the point of entry—preventing malformed records before they reach storage.</li>
-            <li><strong>Transactional Data Layer (Relational &amp; NoSQL Storage):</strong> Core ordering and inventory services operate on structured, constraint-enforced data models designed for transactional integrity, fast catalog pagination, and seamless Change Data Capture (CDC).</li>
-            <li><strong>Automated Cloud Ingestion &amp; Medallion Lakehouse (Azure &amp; Databricks):</strong> Operational changes flow via scheduled CDC pipelines into a governed Bronze, Silver, and Gold Delta Lake architecture on Databricks, orchestrated declaratively using Databricks Asset Bundles (YAML).</li>
-            <li><strong>Centralized Lineage &amp; Compliance (Unity Catalog):</strong> Every dataset is governed end-to-end through Databricks Unity Catalog, providing centralized access control, audit-ready lineage, and reliable Gold-layer metrics for executive reporting.</li>
-          </ul>
-        </article>
-      </section>
+      {bioOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setBioOpen(false)}>
+          <section className="bio-modal" role="dialog" aria-modal="true" aria-labelledby="bio-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="close" onClick={() => setBioOpen(false)} aria-label="Close biography">×</button>
+            <section className="developer-bio">
+              <article className="bio-card">
+                <h3 id="bio-title">About the Architect</h3>
+                <p>ShopSmart Nexus™ was designed and engineered by Tatenda Namasasu, a Data &amp; Full-Stack Platform Engineer holding an MBA in Strategic Leadership and a Business Management and Information Technology Honours degree.</p>
+                <p>Built around a "shift-left" data governance philosophy, ShopSmart Nexus™ demonstrates how strategic business thinking, clean software engineering, and modern cloud data architecture come together to make data trustworthy from the moment it is created.</p>
+                <h4>How ShopSmart Nexus™ Works (End-to-End Architecture)</h4>
+                <ul>
+                  <li><strong>Upstream Governance &amp; Operational Interfaces (React &amp; Node.js):</strong> Both the ShopSmart Nexus™ customer storefront and the administrative control plane enforce strict input validation, standardized date/time formats, and schema rules at the point of entry—preventing malformed records before they reach storage.</li>
+                  <li><strong>Transactional Data Layer (Relational &amp; NoSQL Storage):</strong> Core ordering and inventory services operate on structured, constraint-enforced data models designed for transactional integrity, fast catalog pagination, and seamless Change Data Capture (CDC).</li>
+                  <li><strong>Automated Cloud Ingestion &amp; Medallion Lakehouse (Azure &amp; Databricks):</strong> Operational changes flow via scheduled CDC pipelines into a governed Bronze, Silver, and Gold Delta Lake architecture on Databricks, orchestrated declaratively using Databricks Asset Bundles (YAML).</li>
+                  <li><strong>Centralized Lineage &amp; Compliance (Unity Catalog):</strong> Every dataset is governed end-to-end through Databricks Unity Catalog, providing centralized access control, audit-ready lineage, and reliable Gold-layer metrics for executive reporting.</li>
+                </ul>
+              </article>
+            </section>
+          </section>
+        </div>
+      )}
 
       {privacyOpen && (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setPrivacyOpen(false)}>

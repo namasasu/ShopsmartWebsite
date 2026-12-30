@@ -37,6 +37,8 @@ a { color: inherit; }
 .topbar nav { display: flex; gap: 22px; margin-left: auto; }
 .topbar nav a { text-decoration: none; }
 .topbar nav a:last-child { padding-left: 20px; border-left: 1px solid #ffffff55; color: var(--marigold); font-weight: 800; }
+.topbar nav button { border: 0; background: transparent; color: var(--ink); font-weight: 800; font-size: 1rem; cursor: pointer; padding: 0; }
+.topbar nav button:hover { color: var(--green); }
 .survey-button {
   border: 2px solid var(--marigold);
   border-radius: 999px;
@@ -278,6 +280,22 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .privacy-modal li + li { margin-top: 7px; }
 .privacy-actions { display: grid; gap: 8px; margin-top: 12px; }
 .privacy-actions button { padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--green); font-weight: 800; cursor: pointer; }
+
+.bio-modal {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  padding: 38px;
+  border-radius: 16px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 24px 80px #09140f66;
+}
+.bio-modal h3 { margin: 0 0 10px; font-size: 1.5rem; color: var(--green2); }
+.bio-modal p { line-height: 1.55; }
+.bio-modal h4 { margin: 16px 0 8px; font-size: 1.05rem; color: var(--green2); }
+.bio-modal ul { padding-left: 22px; line-height: 1.55; }
+.bio-modal li + li { margin-top: 7px; }
 
 .survey-modal {
   width: min(860px, calc(100vw - 32px));
