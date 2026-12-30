@@ -600,7 +600,7 @@ function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ShopSmart Nexus home">
-          <img className="brand-mark" src="/images/Animated.jpg" alt="ShopSmart Nexus" />
+          <span className="brand-mark">S</span>
           <span>ShopSmart Nexus™</span>
         </a>
         <nav aria-label="Primary">
@@ -798,7 +798,7 @@ function App() {
 
       <footer>
         <div className="footer-brand">
-          <img className="brand-mark" src="/images/Animated.jpg" alt="ShopSmart Nexus" />
+          <span className="brand-mark">S</span>
           <div><strong>ShopSmart Nexus™</strong><small>Everyday essentials, thoughtfully priced.</small></div>
         </div>
         <div className="footer-links">
