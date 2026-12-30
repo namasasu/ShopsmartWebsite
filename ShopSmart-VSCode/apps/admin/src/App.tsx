@@ -602,7 +602,7 @@ function App() {
   return (
     <div className="admin-shell">
       <aside className="sidebar">
-        <div className="brand"><span>S</span><strong>ShopSmart Nexus Admin</strong></div>
+        <div className="brand"><img className="brand-mark" src="/images/Animated.jpg" alt="ShopSmart Nexus" /><strong>ShopSmart Nexus Admin</strong></div>
         <p className="role">Role · {hasPermission("access:manage") ? "System administrator" : "Staff user"}</p>
         <nav aria-label="Admin navigation">
         {PAGE_ORDER.filter(canView).map((item) => (
@@ -1131,7 +1131,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string, userId: string, name
   return (
     <main className="admin-login-page">
       <section className="admin-login-card">
-        <div className="admin-login-brand"><span>S</span><div><strong>ShopSmart Nexus Admin</strong><small>Operations console</small></div></div>
+        <div className="admin-login-brand"><img className="brand-mark" src="/images/Animated.jpg" alt="ShopSmart Nexus" /><div><strong>ShopSmart Nexus Admin</strong><small>Operations console</small></div></div>
         <p className="eyebrow">Secure administration</p>
         <h1>Welcome back.</h1>
         <p>Sign in to manage catalogue, orders, customers and platform performance.</p>

@@ -19,7 +19,7 @@ button { cursor: pointer; color: inherit; }
 .admin-login-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 80% 10%, #f4c664 0, transparent 28%), linear-gradient(135deg, #e8f1ec, #f7f4ec); }
 .admin-login-card { width: min(460px, 100%); display: grid; gap: 14px; padding: clamp(28px, 6vw, 48px); border: 1px solid var(--border); border-radius: 16px; background: white; box-shadow: 0 24px 70px #12372a20; }
 .admin-login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
-.admin-login-brand > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 900; }
+.admin-login-brand > .brand-mark { display: grid; place-items: center; width: 44px; height: 44px; object-fit: cover; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 900; }
 .admin-login-brand div { display: grid; }
 .admin-login-brand small { color: var(--muted); }
 .admin-login-card .eyebrow { margin: 0; color: var(--green2); text-transform: uppercase; letter-spacing: .12em; font-size: .72rem; font-weight: 900; }
@@ -34,7 +34,7 @@ button { cursor: pointer; color: inherit; }
 .admin-shell { min-height: 100vh; display: grid; grid-template-columns: 250px 1fr; background: #f2f4f1; }
 .sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 26px 18px; background: var(--green); color: white; }
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 900; }
+.brand .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; object-fit: cover; border-radius: 50%; background: var(--marigold); color: var(--green); font-weight: 900; }
 .role { margin: 26px 8px 12px; color: #b8c9c1; font-size: .82rem; }
 .sidebar nav { display: grid; gap: 6px; }
 .sidebar nav button { border: 0; border-radius: 6px; padding: 11px 12px; background: transparent; color: #dbe7e1; text-align: left; font-weight: 700; }

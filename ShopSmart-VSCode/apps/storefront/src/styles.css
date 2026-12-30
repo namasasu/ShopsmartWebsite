@@ -33,7 +33,7 @@ a { color: inherit; }
   color: white;
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 1.25rem; text-decoration: none; }
-.brand-mark { display: grid; place-items: center; width: 38px; height: 38px; background: var(--marigold); color: var(--green); border-radius: 50%; }
+.brand-mark { display: grid; place-items: center; width: 38px; height: 38px; object-fit: cover; border-radius: 50%; background: var(--marigold); color: var(--green); }
 .topbar nav { display: flex; gap: 22px; margin-left: auto; }
 .topbar nav a { text-decoration: none; }
 .topbar nav a:last-child { padding-left: 20px; border-left: 1px solid #ffffff55; color: var(--marigold); font-weight: 800; }
