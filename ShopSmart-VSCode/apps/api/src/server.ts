@@ -559,14 +559,17 @@ function crmError(error: unknown, response: Response) {
 
 app.get("/api/v1/healthz", async (_request, response) => {
   if (!crmRepository) {
-    crmUnavailable(response);
+    response.status(503).json({
+      status: "not_configured",
+      crm_database_configured: false
+    });
     return;
   }
   try {
     await crmRepository.health();
-    response.status(200).json({ status: "ok" });
+    response.status(200).json({ status: "ok", crm_database_configured: true });
   } catch {
-    response.status(503).json({ status: "not_ready" });
+    response.status(503).json({ status: "not_ready", crm_database_configured: true });
   }
 });
 
