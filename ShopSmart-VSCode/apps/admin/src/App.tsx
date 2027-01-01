@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { apiFetch } from "./api";
 
-type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "Requests" | "Data quality" | "Users" | "My account" | "AI Agent" | "Biography";
+type Page = "Dashboard" | "Performance" | "Catalogue" | "Inventory" | "Orders" | "Customers" | "Support" | "CRM" | "Requests" | "Data quality" | "Users" | "My account" | "AI Agent" | "Biography";
 type OrderStatus = "Awaiting payment" | "Confirmed" | "Processing" | "Ready for collection" | "Delayed" | "Completed" | "Cancelled";
 
 interface Product {
@@ -317,13 +317,14 @@ const PAGE_PERMISSIONS: Record<Page, string[]> = {
   Orders: ["orders:view", "orders:manage"],
   Customers: ["customers:view", "customers:manage"],
   Support: ["support:view", "support:reply"],
+  CRM: ["support:view", "support:reply"],
   Requests: ["support:view", "support:reply"],
   "Data quality": ["data_quality:view", "data_quality:manage"],
   Users: ["access:manage", "access:grant"],
   "AI Agent": ["support:view", "support:reply"],
   "My account": []
 };
-const PAGE_ORDER: Page[] = ["Biography", "Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "Requests", "AI Agent", "Data quality", "Users", "My account"];
+const PAGE_ORDER: Page[] = ["Biography", "Dashboard", "Performance", "Catalogue", "Inventory", "Orders", "Customers", "Support", "CRM", "Requests", "AI Agent", "Data quality", "Users", "My account"];
 const firstPermittedPage = (permissions: string[]): Page => PAGE_ORDER.find((page) =>
   PAGE_PERMISSIONS[page].some((permission) => permissions.includes(permission)
     || (permission.endsWith(":view") && permissions.includes(`${permission.split(":")[0]}:manage`)))
@@ -719,6 +720,16 @@ function App() {
           <SupportView
             adminToken={adminToken}
             canReply={hasPermission("support:reply")}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        )}
+        {page === "CRM" && (
+          <CrmView
+            adminToken={adminToken}
+            adminUserId={adminUserId}
+            canReply={hasPermission("support:reply")}
+            canManage={hasPermission("access:manage")}
             onError={setError}
             onNotice={setNotice}
           />
