@@ -1354,6 +1354,11 @@ app.post("/api/support/conversations", limitSupportMessages, async (request, res
     `A customer started a support conversation.\n\nName: ${name}\nEmail: ${email}\nConversation: ${conversation.conversation_id}\n\n${messageBody}`,
     `${conversation.conversation_id}/${message.message_id}`
   );
+  void aiAgent.processMessage(conversation.conversation_id, messageBody, name)
+    .then((aiMessage) => {
+      if (aiMessage) console.log(`AI responded to conversation ${conversation.conversation_id}`);
+    })
+    .catch((err) => console.error("AI agent error:", err));
   response.status(201).json({
     conversation: publicSupportConversation(conversation),
     messages: [message],

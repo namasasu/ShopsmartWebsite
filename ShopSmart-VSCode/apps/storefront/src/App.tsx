@@ -1784,7 +1784,7 @@ interface SupportConversation {
 
 interface SupportMessage {
   message_id: string;
-  sender_type: "customer" | "admin";
+  sender_type: "customer" | "admin" | "ai";
   sender_name: string;
   body: string;
   created_at: string;
@@ -1840,6 +1840,12 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
     return () => window.clearInterval(timer);
   }, [open, accessToken, conversation?.conversation_id]);
 
+  useEffect(() => {
+    if (!open) return;
+    const messagesElement = document.querySelector(".support-chat-messages");
+    if (messagesElement) messagesElement.scrollTop = messagesElement.scrollHeight;
+  }, [open, messages]);
+
   const sendMessage = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!draft.trim()) return;
@@ -1870,8 +1876,9 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
           headers: { "Content-Type": "application/json", "X-Support-Token": accessToken },
           body: JSON.stringify({ message: draft })
         });
-        const result = await response.json() as { error?: string };
+        const result = await response.json() as { error?: string; message?: SupportMessage };
         if (!response.ok) throw new Error(result.error ?? "Message could not be sent.");
+        if (result.message) setMessages((current) => [...current, result.message as SupportMessage]);
         await loadConversation(accessToken, conversation.conversation_id);
       }
       setDraft("");
@@ -1891,7 +1898,7 @@ function SupportChatWidget({ defaultName, defaultEmail }: { defaultName: string;
         </header>
         {conversation ? <div className="support-chat-messages" aria-live="polite">
           {messages.map((message) => <article key={message.message_id} className={`support-chat-message ${message.sender_type}`}>
-            <small>{message.sender_type === "admin" ? "ShopSmart team" : "You"} · {new Date(message.created_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</small>
+            <small>{message.sender_type === "admin" ? "ShopSmart team" : message.sender_type === "ai" ? "ShopSmart Assistant" : "You"} · {new Date(message.created_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</small>
             <p>{message.body}</p>
           </article>)}
           {messages.length === 0 && <p className="support-chat-empty">Send us a message to get started.</p>}

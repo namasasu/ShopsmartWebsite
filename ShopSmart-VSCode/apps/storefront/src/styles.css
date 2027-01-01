@@ -383,6 +383,7 @@ footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .support-chat-messages { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding: 16px; background: #f4f7f4; }
 .support-chat-message { max-width: 88%; align-self: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px 12px 12px 3px; background: #fff; color: #172a22; }
 .support-chat-message.customer { align-self: end; border-color: #c9e2d2; border-radius: 12px 12px 3px 12px; background: #e9f5ed; color: #172a22; }
+.support-chat-message.ai { border-color: #d4dce8; background: #eef3fa; }
 .support-chat-message small { color: #53625d; font-size: .68rem; }
 .support-chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; }
 .support-chat-empty { margin: auto; color: #53625d; }
