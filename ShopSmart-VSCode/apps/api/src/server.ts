@@ -3342,6 +3342,8 @@ app.listen(port, () => {
   console.log(`ShopSmart API listening on http://localhost:${port}`);
   if (crmRepository) {
     void (async () => {
+      const demoCount = await crmRepository.seedDemoCases();
+      console.log(`CRM demo seed ready: ${demoCount} cases`);
       const conversations = inventoryStore.listSupportConversations("all");
       for (const conversation of conversations) {
         if (conversation.crm_case_id) continue;

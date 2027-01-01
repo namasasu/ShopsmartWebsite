@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test",
-    "migrate:crm": "node scripts/migrate_crm_from_sqlite.mjs"
+    "migrate:crm": "node scripts/migrate_crm_from_sqlite.mjs",
+    "seed:demo-crm": "node scripts/seed_crm_demo_cases.mjs"
   },
   "engines": {
     "node": ">=22.13.0"

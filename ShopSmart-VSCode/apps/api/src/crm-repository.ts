@@ -52,6 +52,134 @@ export class CrmRepository {
     await this.pool.end();
   }
 
+  async seedDemoCases() {
+    const actor: CrmActor = {
+      userId: "11111111-1111-4111-8111-111111111111",
+      email: "demo.support@shopsmart.co.za",
+      name: "ShopSmart Demo Support",
+      role: "SUPPORT_LEAD"
+    };
+    const cases: Array<{
+      customer: string;
+      email: string;
+      channel: "WEB" | "APP" | "EMAIL" | "WHATSAPP" | "PHONE";
+      category: "PAYMENT" | "DELIVERY_ORDER" | "RETURN_REFUND" | "PRODUCT_QUALITY_STOCK" | "PRIVACY_COMPLAINT" | "OTHER";
+      priority: "URGENT" | "HIGH" | "NORMAL" | "LOW";
+      status: "NEW" | "OPEN" | "PENDING_CUSTOMER" | "ESCALATED" | "RESOLVED" | "CLOSED";
+      subject: string;
+      interaction: string;
+    }> = [
+      { customer: "CUST-DEMO-001", email: "lebo@example.com", channel: "WEB", category: "DELIVERY_ORDER", priority: "HIGH", status: "OPEN", subject: "Delivery address update", interaction: "My parcel is due today, but I need to update the delivery address." },
+      { customer: "CUST-DEMO-002", email: "thabo@example.com", channel: "EMAIL", category: "PAYMENT", priority: "URGENT", status: "ESCALATED", subject: "Payment deducted twice", interaction: "Two payments appear on my card, but only one order was created." },
+      { customer: "CUST-DEMO-003", email: "naledi@example.com", channel: "WHATSAPP", category: "RETURN_REFUND", priority: "NORMAL", status: "PENDING_CUSTOMER", subject: "Return not collected", interaction: "The return collection has not arrived. Please confirm the next collection date." },
+      { customer: "CUST-DEMO-004", email: "sipho@example.com", channel: "PHONE", category: "PRODUCT_QUALITY_STOCK", priority: "HIGH", status: "OPEN", subject: "Damaged product received", interaction: "The mixer I received arrived with a cracked outer box and damaged button." },
+      { customer: "CUST-DEMO-005", email: "anita@example.com", channel: "APP", category: "PAYMENT", priority: "NORMAL", status: "RESOLVED", subject: "PayFast payment status", interaction: "I paid through PayFast. The order status is still awaiting payment." },
+      { customer: "CUST-DEMO-006", email: "mpho@example.com", channel: "WEB", category: "DELIVERY_ORDER", priority: "LOW", status: "NEW", subject: "Where is my parcel?", interaction: "Can you help me track order SS270101-10001?" },
+      { customer: "CUST-DEMO-007", email: "kabelo@example.com", channel: "EMAIL", category: "RETURN_REFUND", priority: "HIGH", status: "OPEN", subject: "Refund still outstanding", interaction: "My returned headphones were collected seven days ago. I have not received a refund." },
+      { customer: "CUST-DEMO-008", email: "zanele@example.com", channel: "WHATSAPP", category: "PRIVACY_COMPLAINT", priority: "URGENT", status: "ESCALATED", subject: "Marketing messages consent", interaction: "Please remove my number from all marketing communication lists." },
+      { customer: "CUST-DEMO-009", email: "johan@example.com", channel: "PHONE", category: "PRODUCT_QUALITY_STOCK", priority: "NORMAL", status: "PENDING_CUSTOMER", subject: "Out-of-stock item", interaction: "When will the portable speaker in blue be available again?" },
+      { customer: "CUST-DEMO-010", email: "lindiwe@example.com", channel: "APP", category: "DELIVERY_ORDER", priority: "NORMAL", status: "CLOSED", subject: "Incorrect delivery fee", interaction: "The checkout charged R59.99 for an order that qualified for free delivery." },
+      { customer: "CUST-DEMO-011", email: "pieter@example.com", channel: "WEB", category: "OTHER", priority: "LOW", status: "RESOLVED", subject: "Account profile update", interaction: "How can I update the phone number on my ShopSmart account?" },
+      { customer: "CUST-DEMO-012", email: "busisiwe@example.com", channel: "EMAIL", category: "RETURN_REFUND", priority: "HIGH", status: "OPEN", subject: "Wrong size received", interaction: "I received size 40 shoes instead of size 38. I would like an exchange." },
+      { customer: "CUST-DEMO-013", email: "andre@example.com", channel: "PHONE", category: "PAYMENT", priority: "NORMAL", status: "RESOLVED", subject: "Instant EFT pending", interaction: "My instant EFT confirmation arrived, but my order is still pending." },
+      { customer: "CUST-DEMO-014", email: "nomsa@example.com", channel: "APP", category: "PRIVACY_COMPLAINT", priority: "HIGH", status: "NEW", subject: "Data export request", interaction: "I submitted a data export request and would like to check when it will be ready." },
+      { customer: "CUST-DEMO-015", email: "dumisani@example.com", channel: "WHATSAPP", category: "DELIVERY_ORDER", priority: "NORMAL", status: "OPEN", subject: "Collection branch question", interaction: "Is the Sandton collection branch open for pickup on Saturday?" },
+      { customer: "CUST-DEMO-016", email: "rachel@example.com", channel: "WEB", category: "PRODUCT_QUALITY_STOCK", priority: "HIGH", status: "ESCALATED", subject: "Battery does not charge", interaction: "The power bank shows no charging indicator after the first charge." },
+      { customer: "CUST-DEMO-017", email: "sizwe@example.com", channel: "EMAIL", category: "PAYMENT", priority: "LOW", status: "CLOSED", subject: "Invoice request", interaction: "Could you email me a tax invoice for my completed order?" },
+      { customer: "CUST-DEMO-018", email: "ayanda@example.com", channel: "APP", category: "OTHER", priority: "NORMAL", status: "PENDING_CUSTOMER", subject: "Gift option unavailable", interaction: "Can I add gift packaging and a personalised message at checkout?" },
+      { customer: "CUST-DEMO-019", email: "francois@example.com", channel: "PHONE", category: "DELIVERY_ORDER", priority: "URGENT", status: "OPEN", subject: "Parcel marked delivered", interaction: "The tracking page says delivered, but nobody at my address received the parcel." },
+      { customer: "CUST-DEMO-020", email: "precious@example.com", channel: "WEB", category: "RETURN_REFUND", priority: "NORMAL", status: "RESOLVED", subject: "Exchange completed", interaction: "Thank you, the replacement item has arrived and is in good condition." }
+    ];
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO crm.users(user_id,email,display_name,role,team)
+         VALUES ($1,$2,$3,$4::crm.user_role,'Demo support')
+         ON CONFLICT(email) DO UPDATE SET display_name=EXCLUDED.display_name, role=EXCLUDED.role`,
+        [actor.userId, actor.email, actor.name, actor.role]
+      );
+
+      for (let index = 0; index < cases.length; index += 1) {
+        const item = cases[index];
+        const caseId = `22222222-2222-4222-8222-${String(index + 1).padStart(12, "0")}`;
+        await client.query(
+          `INSERT INTO crm.cases(
+             case_id,customer_ref,customer_verified,contact_channel,category,priority,
+             status,team,owner_user_id,created_by
+           ) VALUES (
+             $1,$2,true,$3::crm.contact_channel,$4::crm.case_category,$5::crm.case_priority,
+             'NEW','Demo support',$6,$6
+           )
+           ON CONFLICT(case_id) DO NOTHING`,
+          [caseId, item.customer, item.channel, item.category, item.priority, actor.userId]
+        );
+
+        await client.query(
+          `INSERT INTO crm.case_assignments(case_id,previous_owner,new_owner,changed_by,reason_code)
+           SELECT $1,NULL,$2,$2,'INITIAL'
+           WHERE NOT EXISTS (SELECT 1 FROM crm.case_assignments WHERE case_id=$1)`,
+          [caseId, actor.userId]
+        );
+
+        const interactionBody = `[Demo] ${item.interaction}`;
+        await client.query(
+          `INSERT INTO crm.interactions(case_id,interaction_type,contact_channel,direction,body,created_by)
+           SELECT $1,'MESSAGE',$2::crm.contact_channel,'INBOUND',$3,$4
+           WHERE NOT EXISTS (
+             SELECT 1 FROM crm.interactions WHERE case_id=$1 AND body=$3
+           )`,
+          [caseId, item.channel, interactionBody, actor.userId]
+        );
+
+        const currentStatus = await client.query(
+          "SELECT status::text AS status FROM crm.cases WHERE case_id=$1",
+          [caseId]
+        );
+        if (String(currentStatus.rows[0]?.status) !== item.status) {
+          if (item.status !== "NEW") {
+            await client.query(
+              "UPDATE crm.cases SET status='OPEN', owner_user_id=$1, team='Demo support', updated_at=now() WHERE case_id=$2",
+              [actor.userId, caseId]
+            );
+          }
+          if (item.status === "PENDING_CUSTOMER" || item.status === "ESCALATED") {
+            await client.query(
+              "UPDATE crm.cases SET status=$1::crm.case_status, owner_user_id=$2, team='Demo support', updated_at=now() WHERE case_id=$3",
+              [item.status, actor.userId, caseId]
+            );
+          }
+          if (item.status === "RESOLVED" || item.status === "CLOSED") {
+            await client.query(
+              `INSERT INTO crm.resolution_records(case_id,root_cause,method,outcome,preventable,improvement_code,completed_by)
+               SELECT $1,'OTHER','INFORMATION_GIVEN','SOLVED','NO','DEMO',$2
+               WHERE NOT EXISTS (SELECT 1 FROM crm.resolution_records WHERE case_id=$1)`,
+              [caseId, actor.userId]
+            );
+            await client.query(
+              "UPDATE crm.cases SET status='RESOLVED', owner_user_id=$1, team='Demo support', updated_at=now() WHERE case_id=$2",
+              [actor.userId, caseId]
+            );
+          }
+          if (item.status === "CLOSED") {
+            await client.query(
+              "UPDATE crm.cases SET status='CLOSED', owner_user_id=$1, team='Demo support', updated_at=now() WHERE case_id=$2",
+              [actor.userId, caseId]
+            );
+          }
+        }
+      }
+      await client.query("COMMIT");
+      return cases.length;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private async ensureUser(client: PoolClient, actor: CrmActor): Promise<string> {
     if (!actor.email) throw new CrmValidationError("An actor email is required");
     const existing = await client.query(
