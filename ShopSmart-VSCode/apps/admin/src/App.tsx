@@ -163,6 +163,18 @@ interface PrivacyRequest {
   created_at: string;
 }
 
+interface CrmPrivacyRequest {
+  request_id: string;
+  customer_ref: string | null;
+  subject_email: string | null;
+  request_type: "ACCESS" | "CORRECTION" | "DELETION";
+  status: "OPEN" | "IN_REVIEW" | "COMPLETED" | "REJECTED";
+  due_at: string;
+  identity_verified: boolean;
+  export_url: string | null;
+  created_at: string;
+}
+
 interface CustomerTimelineItem {
   id: string;
   type: "order" | "case" | "request" | "consent";
@@ -704,7 +716,14 @@ function App() {
           />
         )}
         {page === "Support" && (
-          <SupportView adminToken={adminToken} canReply={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
+          <CrmView
+            adminToken={adminToken}
+            adminUserId={adminUserId}
+            canReply={hasPermission("support:reply")}
+            canManage={hasPermission("access:manage")}
+            onError={setError}
+            onNotice={setNotice}
+          />
         )}
         {page === "Requests" && (
           <RequestsView adminToken={adminToken} canManage={hasPermission("support:reply")} onError={setError} onNotice={setNotice} />
@@ -810,6 +829,431 @@ function RequestsView({
           {visibleRequests.length === 0 && <p className="empty-state">No requests in this view.</p>}
         </div>
         <Pagination page={safePage} totalPages={totalPages} total={visibleRequests.length} onPageChange={setPage} />
+      </article>
+    </section>
+  );
+}
+
+interface CrmCase {
+  case_id: string;
+  customer_ref: string | null;
+  customer_verified: boolean;
+  order_id: string | null;
+  contact_channel: string;
+  category: string;
+  priority: "URGENT" | "HIGH" | "NORMAL" | "LOW";
+  status: "NEW" | "OPEN" | "PENDING_CUSTOMER" | "ESCALATED" | "RESOLVED" | "CLOSED";
+  team: string | null;
+  owner_user_id: string | null;
+  opened_timestamp: string;
+  first_response_due_timestamp: string;
+  due_timestamp: string;
+  first_response_timestamp: string | null;
+  resolved_timestamp: string | null;
+  paused_duration_seconds: number;
+  reopen_count: number;
+  root_cause?: string | null;
+  method?: string | null;
+  outcome?: string | null;
+  preventable?: string | null;
+  improvement_code?: string | null;
+}
+
+interface CrmUser {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  team: string | null;
+  is_active: boolean;
+}
+
+interface CrmTimeline {
+  assignments: Array<Record<string, unknown>>;
+  statuses: Array<Record<string, unknown>>;
+  interactions: Array<Record<string, unknown>>;
+}
+
+interface CrmWeaknessDashboard {
+  summary: {
+    totalCases: number;
+    resolvedCases: number;
+    reopenedCases: number;
+    overdueCases: number;
+    reopenRate: number;
+    slaAttainment: number;
+    averageResolutionHours: number;
+  };
+  rootCauses: Array<{ rootCause: string; volume: number; preventableCount: number }>;
+  categories: Array<{ category: string; volume: number }>;
+  methods: Array<{ method: string; volume: number; unsolvedCount: number }>;
+  surveys: {
+    responseCount: number;
+    averageRating: number;
+    averageEffort: number;
+    averageNps: number;
+  };
+}
+
+interface CrmDataQuality {
+  reconciliation: Record<string, number>;
+  checks: Array<{ rule: string; status: "PASS" | "FAIL"; severity: string; detail: string }>;
+}
+
+function CrmView({
+  adminToken,
+  adminUserId,
+  canReply,
+  canManage,
+  onError,
+  onNotice
+}: {
+  adminToken: string;
+  adminUserId: string;
+  canReply: boolean;
+  canManage: boolean;
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const [cases, setCases] = useState<CrmCase[]>([]);
+  const [users, setUsers] = useState<CrmUser[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [detail, setDetail] = useState<CrmCase | null>(null);
+  const [timeline, setTimeline] = useState<CrmTimeline>({ assignments: [], statuses: [], interactions: [] });
+  const [weaknesses, setWeaknesses] = useState<CrmWeaknessDashboard | null>(null);
+  const [dataQuality, setDataQuality] = useState<CrmDataQuality | null>(null);
+  const [privacyRequests, setPrivacyRequests] = useState<CrmPrivacyRequest[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [reply, setReply] = useState("");
+  const [queueView, setQueueView] = useState<"mine" | "team" | "all">("mine");
+  const [resolution, setResolution] = useState({
+    root_cause: "OTHER",
+    method: "INFORMATION_GIVEN",
+    outcome: "SOLVED",
+    preventable: "NO",
+    improvement_code: ""
+  });
+  const [loading, setLoading] = useState(false);
+
+  const headers = { Authorization: `Bearer ${adminToken}` };
+
+  const loadCases = async () => {
+    try {
+      const params = new URLSearchParams({ limit: "200" });
+      if (statusFilter) params.set("status", statusFilter);
+      if (query.trim()) params.set("q", query.trim());
+      if (queueView === "mine" && adminUserId) params.set("owner", adminUserId);
+      const response = await apiFetch(`/api/v1/cases?${params}`, { headers });
+      if (!response.ok) throw new Error("CRM cases could not be loaded");
+      const result = await response.json() as { cases: CrmCase[] };
+      setCases(result.cases);
+      setSelectedId((current) => result.cases.some((item) => item.case_id === current) ? current : result.cases[0]?.case_id ?? "");
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "CRM unavailable");
+    }
+  };
+
+  const loadDetail = async (caseId: string) => {
+    if (!caseId) {
+      setDetail(null);
+      setTimeline({ assignments: [], statuses: [], interactions: [] });
+      return;
+    }
+    try {
+      const [caseResponse, timelineResponse] = await Promise.all([
+        apiFetch(`/api/v1/cases/${caseId}`, { headers }),
+        apiFetch(`/api/v1/cases/${caseId}/timeline`, { headers })
+      ]);
+      if (!caseResponse.ok || !timelineResponse.ok) throw new Error("CRM case could not be loaded");
+      setDetail(await caseResponse.json() as CrmCase);
+      setTimeline(await timelineResponse.json() as CrmTimeline);
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "CRM case unavailable");
+    }
+  };
+
+  useEffect(() => {
+    void loadCases();
+    const timer = window.setInterval(() => void loadCases(), 15000);
+    return () => window.clearInterval(timer);
+  }, [adminToken, adminUserId, statusFilter, queueView, query]);
+
+  useEffect(() => {
+    void loadDetail(selectedId);
+  }, [adminToken, selectedId]);
+
+  useEffect(() => {
+    if (!canReply) return;
+    void apiFetch("/api/v1/users", { headers })
+      .then(async (response) => {
+        if (!response.ok) return;
+        setUsers(await response.json() as CrmUser[]);
+      });
+  }, [adminToken, canReply]);
+
+  useEffect(() => {
+    const loadR2 = async () => {
+      const [weaknessResponse, dqResponse, privacyResponse] = await Promise.all([
+        apiFetch("/api/v1/crm/weaknesses", { headers }),
+        apiFetch("/api/v1/crm/dq", { headers }),
+        apiFetch("/api/v1/privacy/requests", { headers })
+      ]);
+      if (weaknessResponse.ok) setWeaknesses(await weaknessResponse.json() as CrmWeaknessDashboard);
+      if (dqResponse.ok) setDataQuality(await dqResponse.json() as CrmDataQuality);
+      if (privacyResponse.ok) setPrivacyRequests(await privacyResponse.json() as CrmPrivacyRequest[]);
+    };
+    void loadR2();
+    const timer = window.setInterval(() => void loadR2(), 30000);
+    return () => window.clearInterval(timer);
+  }, [adminToken]);
+
+  const postCaseAction = async (path: string, body: object, notice: string) => {
+    setLoading(true);
+    try {
+      const response = await apiFetch(path, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const result = await response.json() as { error?: string; detail?: string };
+      if (!response.ok) throw new Error(result.detail ?? result.error ?? "CRM action failed");
+      await Promise.all([loadCases(), loadDetail(selectedId)]);
+      onNotice(notice);
+      onError("");
+    } catch (caught: unknown) {
+      onError(caught instanceof Error ? caught.message : "CRM action failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const selected = detail ?? cases.find((item) => item.case_id === selectedId) ?? null;
+  const overdue = selected ? new Date(selected.due_timestamp).getTime() < Date.now()
+    && ["NEW", "OPEN", "PENDING_CUSTOMER", "ESCALATED"].includes(selected.status) : false;
+
+  return (
+    <section className="crm-workspace">
+      <article className="panel crm-list">
+        <div className="panel-heading"><div><h2>CRM cases</h2><p>PostgreSQL operational query management.</p></div></div>
+        <div className="crm-filters">
+          <label>Queue<select value={queueView} onChange={(event) => setQueueView(event.target.value as "mine" | "team" | "all")}>
+            <option value="mine">My assigned cases</option>
+            {canManage && <option value="all">All cases</option>}
+          </select></label>
+          <label>Search customer<input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void loadCases(); }} placeholder="Customer reference" /></label>
+          <label>Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <option value="">All</option>
+            {["NEW", "OPEN", "PENDING_CUSTOMER", "ESCALATED", "RESOLVED", "CLOSED"].map((status) => <option key={status} value={status}>{status.replace("_", " ")}</option>)}
+          </select></label>
+        </div>
+        <div className="crm-case-list">
+          {cases.map((crmCase) => (
+            <button key={crmCase.case_id} className={selectedId === crmCase.case_id ? "selected" : ""} onClick={() => setSelectedId(crmCase.case_id)}>
+              <span><strong>{crmCase.case_id.slice(0, 8)}</strong><small className={`crm-status ${crmCase.status.toLowerCase()}`}>{crmCase.status.replace("_", " ")}</small></span>
+              <small>{crmCase.category.replace("_", " ")} · {crmCase.priority}</small>
+              <small>{crmCase.customer_ref ?? "Unverified contact"}</small>
+              <time>{new Date(crmCase.opened_timestamp).toLocaleString("en-ZA")}</time>
+            </button>
+          ))}
+          {cases.length === 0 && <p className="empty-state">No CRM cases match this view.</p>}
+        </div>
+      </article>
+
+      <article className="panel crm-detail">
+        {!selected ? <div className="support-empty"><h2>Select a CRM case</h2><p>The operational timeline and resolution controls will appear here.</p></div> : <>
+          <header className="crm-detail-heading">
+            <div><p className="eyebrow">Case {selected.case_id}</p><h2>{selected.category.replace("_", " ")}</h2></div>
+            <span className={`crm-status ${selected.status.toLowerCase()}`}>{selected.status.replace("_", " ")}</span>
+          </header>
+          <div className="crm-sla-grid">
+            <div><small>Priority</small><strong>{selected.priority}</strong></div>
+            <div><small>First response due</small><strong>{new Date(selected.first_response_due_timestamp).toLocaleString("en-ZA")}</strong></div>
+            <div><small>Resolution due</small><strong className={overdue ? "overdue" : ""}>{new Date(selected.due_timestamp).toLocaleString("en-ZA")}</strong></div>
+            <div><small>Owner</small><strong>{users.find((user) => user.user_id === selected.owner_user_id)?.display_name ?? "Unassigned"}</strong></div>
+          </div>
+
+          {weaknesses && (
+            <section className="crm-r2">
+              <div className="panel-heading"><div><h3>R2 weakness dashboard</h3><p>Operational measures from CRM resolution records.</p></div></div>
+              <div className="crm-r2-kpis">
+                <div><small>SLA attainment</small><strong>{weaknesses.summary.slaAttainment}%</strong></div>
+                <div><small>Reopen rate</small><strong>{weaknesses.summary.reopenRate}%</strong></div>
+                <div><small>Average resolution</small><strong>{weaknesses.summary.averageResolutionHours}h</strong></div>
+                <div><small>CSAT</small><strong>{weaknesses.surveys.averageRating}/5</strong></div>
+                <div><small>Customer effort</small><strong>{weaknesses.surveys.averageEffort}/5</strong></div>
+                <div><small>NPS</small><strong>{weaknesses.surveys.averageNps}</strong></div>
+              </div>
+              <div className="crm-r2-grid">
+                <article>
+                  <h4>Top root causes</h4>
+                  {weaknesses.rootCauses.slice(0, 5).map((item) => (
+                    <div key={item.rootCause}><span>{item.rootCause}</span><strong>{item.volume}</strong><small>{item.preventableCount} preventable</small></div>
+                  ))}
+                  {weaknesses.rootCauses.length === 0 && <p className="empty-state">No resolution records yet.</p>}
+                </article>
+                <article>
+                  <h4>Unsolved methods</h4>
+                  {weaknesses.methods.map((item) => (
+                    <div key={item.method}><span>{item.method}</span><strong>{item.unsolvedCount}/{item.volume}</strong></div>
+                  ))}
+                  {weaknesses.methods.length === 0 && <p className="empty-state">No resolution records yet.</p>}
+                </article>
+              </div>
+            </section>
+          )}
+
+          {dataQuality && (
+            <section className="crm-dq">
+              <h3>Daily CRM reconciliation</h3>
+              <div className="crm-dq-counts">
+                {Object.entries(dataQuality.reconciliation).map(([name, value]) => (
+                  <div key={name}><small>{name.replace("_", " ")}</small><strong>{value}</strong></div>
+                ))}
+              </div>
+              <div className="crm-dq-checks">
+                {dataQuality.checks.map((check) => (
+                  <div key={`${check.rule}-${check.detail}`}>
+                    <strong className={check.status === "PASS" ? "pass" : "fail"}>{check.status}</strong>
+                    <span>{check.rule} · {check.severity}</span>
+                    <small>{check.detail}</small>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {privacyRequests.length > 0 && (
+            <section className="crm-privacy">
+              <h3>R3 privacy requests</h3>
+              <div className="crm-privacy-list">
+                {privacyRequests.map((privacyRequest) => (
+                  <article key={privacyRequest.request_id}>
+                    <div><strong>{privacyRequest.request_type}</strong><span>{privacyRequest.status}</span></div>
+                    <small>{privacyRequest.customer_ref ?? "No customer reference"} · due {new Date(privacyRequest.due_at).toLocaleString("en-ZA")}</small>
+                    {canReply && privacyRequest.status !== "COMPLETED" && (
+                      <div className="crm-privacy-actions">
+                        {!privacyRequest.identity_verified && (
+                          <button type="button" onClick={() => {
+                            const evidence = window.prompt("Identity verification evidence");
+                            if (!evidence) return;
+                            void postCaseAction(
+                              `/api/v1/privacy/requests/${privacyRequest.request_id}/verify`,
+                              { evidence },
+                              "Identity verified."
+                            );
+                          }}>Verify identity</button>
+                        )}
+                        {privacyRequest.identity_verified && privacyRequest.request_type !== "DELETION" && (
+                          <button type="button" onClick={() => {
+                            const exportUrl = privacyRequest.request_type === "ACCESS"
+                              ? window.prompt("Restricted export URL")
+                              : "";
+                            if (privacyRequest.request_type === "ACCESS" && !exportUrl) return;
+                            const sha256 = privacyRequest.request_type === "ACCESS"
+                              ? window.prompt("Export SHA-256")
+                              : "";
+                            if (privacyRequest.request_type === "ACCESS" && (!sha256 || !/^[a-f0-9]{64}$/i.test(sha256))) return;
+                            void postCaseAction(
+                              `/api/v1/privacy/requests/${privacyRequest.request_id}/complete`,
+                              exportUrl ? { export_url: exportUrl, sha256 } : {},
+                              "Privacy request completed."
+                            );
+                          }}>Complete request</button>
+                        )}
+                        {privacyRequest.identity_verified && privacyRequest.request_type === "DELETION" && (
+                          <>
+                            <button type="button" onClick={() => {
+                              const evidence = window.prompt("Deletion approval evidence");
+                              if (!evidence) return;
+                              void postCaseAction(
+                                `/api/v1/privacy/requests/${privacyRequest.request_id}/deletion/approve`,
+                                { evidence },
+                                "Deletion approved."
+                              );
+                            }}>Approve deletion</button>
+                            <button type="button" onClick={() => {
+                              const evidence = window.prompt("Deletion execution evidence");
+                              if (!evidence) return;
+                              void postCaseAction(
+                                `/api/v1/privacy/requests/${privacyRequest.request_id}/deletion/execute`,
+                                { evidence },
+                                "Deletion executed."
+                              );
+                            }}>Execute deletion</button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {canReply && <>
+            <div className="crm-actions">
+              <label>Assign owner<select defaultValue="" onChange={(event) => {
+                const user = users.find((item) => item.user_id === event.target.value);
+                if (user) void postCaseAction(`/api/v1/cases/${selected.case_id}/assignments`, { user_id: user.user_id, reason: "Assigned from CRM workspace" }, "Case assigned.");
+              }}>
+                <option value="" disabled>Choose owner</option>
+                {users.map((user) => <option key={user.user_id} value={user.user_id}>{user.display_name}</option>)}
+              </select></label>
+              <label>Transition<select value="" onChange={(event) => {
+                if (event.target.value) void postCaseAction(`/api/v1/cases/${selected.case_id}/transitions`, { to_status: event.target.value }, "Case status updated.");
+              }}>
+                <option value="" disabled>Change status</option>
+                {["OPEN", "PENDING_CUSTOMER", "ESCALATED", "CLOSED"].map((status) => <option key={status} value={status}>{status.replace("_", " ")}</option>)}
+              </select></label>
+            </div>
+
+            <form className="crm-interaction" onSubmit={(event) => {
+              event.preventDefault();
+              if (!reply.trim()) return;
+              void postCaseAction(`/api/v1/cases/${selected.case_id}/interactions`, { interaction_type: "MESSAGE", direction: "OUTBOUND", contact_channel: selected.contact_channel, body: reply }, "Interaction logged.");
+              setReply("");
+            }}>
+              <label htmlFor="crm-reply">Internal or customer reply</label>
+              <textarea id="crm-reply" value={reply} onChange={(event) => setReply(event.target.value)} rows={3} maxLength={4000} />
+              <button className="primary" type="submit" disabled={loading || !reply.trim()}>Log interaction</button>
+            </form>
+
+            {selected.status !== "RESOLVED" && selected.status !== "CLOSED" && (
+              <form className="crm-resolution" onSubmit={(event) => {
+                event.preventDefault();
+                void postCaseAction(`/api/v1/cases/${selected.case_id}/resolution`, resolution, "Resolution recorded.");
+              }}>
+                <h3>Resolution record</h3>
+                <div>
+                  <label>Root cause<select value={resolution.root_cause} onChange={(event) => setResolution({ ...resolution, root_cause: event.target.value })}>
+                    {["PRODUCT", "STOCK", "PRICING", "DELIVERY", "PAYMENT", "SYSTEM", "STAFF_PROCESS", "SUPPLIER", "CUSTOMER_MISUNDERSTANDING", "OTHER"].map((value) => <option key={value}>{value}</option>)}
+                  </select></label>
+                  <label>Method<select value={resolution.method} onChange={(event) => setResolution({ ...resolution, method: event.target.value })}>
+                    {["REPLACEMENT", "REFUND", "REDELIVERY", "ACCOUNT_OR_DATA_CORRECTION", "INFORMATION_GIVEN", "TECHNICAL_FIX", "ESCALATION_TO_SUPPLIER", "GOODWILL_CREDIT", "OTHER"].map((value) => <option key={value}>{value}</option>)}
+                  </select></label>
+                  <label>Outcome<select value={resolution.outcome} onChange={(event) => setResolution({ ...resolution, outcome: event.target.value })}>
+                    {["SOLVED", "PARTLY_SOLVED", "NOT_SOLVED"].map((value) => <option key={value}>{value}</option>)}
+                  </select></label>
+                  <label>Preventable<select value={resolution.preventable} onChange={(event) => setResolution({ ...resolution, preventable: event.target.value })}>
+                    {["YES", "NO", "UNSURE"].map((value) => <option key={value}>{value}</option>)}
+                  </select></label>
+                </div>
+                <label>Improvement code<input value={resolution.improvement_code} onChange={(event) => setResolution({ ...resolution, improvement_code: event.target.value })} placeholder="Optional code" /></label>
+                <button className="primary" type="submit" disabled={loading}>Resolve case</button>
+              </form>
+            )}
+          </>}
+
+          <div className="crm-timeline">
+            <h3>Timeline</h3>
+            {[...timeline.statuses.map((item) => ({ kind: "Status", at: item.changed_at, text: `${item.from_status ?? "Created"} → ${item.to_status}` })),
+              ...timeline.assignments.map((item) => ({ kind: "Assignment", at: item.changed_at, text: `Owner reassigned · ${item.reason_code}` })),
+              ...timeline.interactions.map((item) => ({ kind: "Interaction", at: item.created_at, text: String(item.body ?? item.interaction_type) }))]
+              .sort((a, b) => new Date(String(b.at)).getTime() - new Date(String(a.at)).getTime())
+              .map((item, index) => <article key={`${item.kind}-${index}`}><small>{item.kind} · {item.at ? new Date(String(item.at)).toLocaleString("en-ZA") : ""}</small><p>{item.text}</p></article>)}
+          </div>
+        </>}
       </article>
     </section>
   );

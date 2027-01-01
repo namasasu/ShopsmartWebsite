@@ -16,6 +16,12 @@ import { InventoryError, InventoryStore, type AdminUserRecord, type SupportConve
 import { createPayFastSignature, isValidPayFastSignature, type PayFastFields } from "./payfast.ts";
 import { AiSupportAgent } from "./ai-agent.ts";
 import { isKiloConfigured } from "./kilo-gateway.ts";
+import {
+  CrmConflictError,
+  CrmRepository,
+  CrmValidationError,
+  type CrmActor
+} from "./crm-repository.ts";
 
 try {
   process.loadEnvFile(fileURLToPath(new URL("../../../.env", import.meta.url)));
@@ -223,6 +229,10 @@ const customers: Customer[] = [
 const inventoryStore = new InventoryStore();
 products = inventoryStore.loadCatalogueProducts(products);
 orders = inventoryStore.initialize(products, orders) as StoredOrder[];
+
+const crmRepository = process.env.SHOPSMART_CRM_DATABASE_URL
+  ? new CrmRepository()
+  : null;
 
 const aiAgent = new AiSupportAgent(inventoryStore, products, orders);
 for (const order of orders) {
@@ -447,6 +457,569 @@ function readOnlyDemo(request: Request, response: Response, next: NextFunction) 
 }
 
 app.use(readOnlyDemo);
+
+function crmActorForRequest(request: Request): CrmActor | null {
+  const user = adminUserForRequest(request);
+  if (!user) return null;
+  const role = user.permissions.includes("access:manage")
+    ? "SUPPORT_LEAD"
+    : "SUPPORT_AGENT";
+  return {
+    userId: user.user_id,
+    email: user.email,
+    name: user.name,
+    role
+  };
+}
+
+function crmUnavailable(response: Response) {
+  response.status(503).json({
+    type: "https://shopsmart.invalid/problems/crm-unavailable",
+    title: "CRM unavailable",
+    status: 503,
+    detail: "The CRM PostgreSQL repository is not configured."
+  });
+}
+
+function crmError(error: unknown, response: Response) {
+  if (error instanceof CrmConflictError) {
+    response.status(409).json({
+      type: "https://shopsmart.invalid/problems/conflict",
+      title: "Conflict",
+      status: 409,
+      detail: error.message
+    });
+    return;
+  }
+  if (error instanceof CrmValidationError) {
+    response.status(422).json({
+      type: "https://shopsmart.invalid/problems/business-rule",
+      title: "Business rule violation",
+      status: 422,
+      detail: error.message
+    });
+    return;
+  }
+  response.status(500).json({
+    type: "https://shopsmart.invalid/problems/internal",
+    title: "Internal server error",
+    status: 500,
+    detail: "The CRM operation could not be completed."
+  });
+}
+
+app.get("/api/v1/healthz", async (_request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    await crmRepository.health();
+    response.status(200).json({ status: "ok" });
+  } catch {
+    response.status(503).json({ status: "not_ready" });
+  }
+});
+
+app.post("/api/v1/cases", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  if (!actor) {
+    response.status(401).json({ error: "Admin session is invalid" });
+    return;
+  }
+  const body = request.body as {
+    customer_ref?: unknown;
+    customer_verified?: unknown;
+    order_id?: unknown;
+    contact_channel?: unknown;
+    category?: unknown;
+    priority?: unknown;
+    opening_note?: unknown;
+  };
+  const channels = ["WEB", "APP", "EMAIL", "WHATSAPP", "PHONE", "IN_STORE", "SOCIAL"];
+  const categories = ["PAYMENT", "DELIVERY_ORDER", "RETURN_REFUND", "PRODUCT_QUALITY_STOCK", "PRIVACY_COMPLAINT", "OTHER"];
+  const priorities = ["URGENT", "HIGH", "NORMAL", "LOW"];
+  if (typeof body.customer_verified !== "boolean"
+    || typeof body.contact_channel !== "string" || !channels.includes(body.contact_channel)
+    || typeof body.category !== "string" || !categories.includes(body.category)
+    || typeof body.priority !== "string" || !priorities.includes(body.priority)) {
+    response.status(400).json({
+      type: "https://shopsmart.invalid/problems/validation",
+      title: "Validation",
+      status: 400,
+      detail: "customer_verified, contact_channel, category and priority are required and must contain valid values."
+    });
+    return;
+  }
+  try {
+    const result = await crmRepository.createCase({
+      customerRef: typeof body.customer_ref === "string" ? body.customer_ref : null,
+      customerVerified: body.customer_verified,
+      orderId: typeof body.order_id === "string" ? body.order_id : null,
+      contactChannel: body.contact_channel,
+      category: body.category,
+      priority: body.priority as "URGENT" | "HIGH" | "NORMAL" | "LOW",
+      openingNote: typeof body.opening_note === "string" ? body.opening_note : undefined
+    }, actor, request.header("idempotency-key"));
+    response.status(result.status).json(result.body);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/cases", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 200);
+  const actor = crmActorForRequest(request);
+  const canViewAll = actor?.role === "SUPPORT_LEAD"
+    || actor?.role === "ADMIN";
+  try {
+    const result = await crmRepository.listCases({
+      status: typeof request.query.status === "string" ? request.query.status : undefined,
+      owner: canViewAll
+        ? (typeof request.query.owner === "string" ? request.query.owner : undefined)
+        : actor?.userId,
+      category: typeof request.query.category === "string" ? request.query.category : undefined,
+      priority: typeof request.query.priority === "string" ? request.query.priority : undefined,
+      customerRef: typeof request.query.customer_ref === "string" ? request.query.customer_ref : undefined,
+      q: typeof request.query.q === "string" ? request.query.q : undefined,
+      limit,
+      cursor: typeof request.query.cursor === "string" ? request.query.cursor : undefined
+    });
+    response.json({ cases: result.cases, next_cursor: result.nextCursor });
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/cases/:caseId", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    const actor = crmActorForRequest(request);
+    const canViewAll = actor?.role === "SUPPORT_LEAD" || actor?.role === "ADMIN";
+    const result = await crmRepository.getCase(
+      String(request.params.caseId),
+      actor?.userId,
+      canViewAll
+    );
+    if (!result) {
+      response.status(404).json({ type: "https://shopsmart.invalid/problems/not-found", title: "Not found", status: 404, detail: "Case not found." });
+      return;
+    }
+    response.json(result);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/cases/:caseId/assignments", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { user_id?: unknown; reason?: unknown };
+  if (!actor || typeof body.user_id !== "string" || typeof body.reason !== "string") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "user_id and reason are required." });
+    return;
+  }
+  try {
+    const result = await crmRepository.assignCase(String(request.params.caseId), body.user_id, body.reason, actor, request.header("idempotency-key"));
+    response.status(result.status).json(result.body);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/cases/:caseId/transitions", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { to_status?: unknown; note?: unknown };
+  const statuses = ["OPEN", "PENDING_CUSTOMER", "ESCALATED", "RESOLVED", "CLOSED"];
+  if (!actor || typeof body.to_status !== "string" || !statuses.includes(body.to_status)) {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "to_status contains an invalid value." });
+    return;
+  }
+  try {
+    const result = await crmRepository.transitionCase(
+      String(request.params.caseId),
+      body.to_status,
+      actor,
+      typeof body.note === "string" ? body.note : undefined,
+      request.header("idempotency-key")
+    );
+    response.status(result.status).json(result.body);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/cases/:caseId/resolution", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as {
+    root_cause?: unknown;
+    method?: unknown;
+    outcome?: unknown;
+    preventable?: unknown;
+    improvement_code?: unknown;
+  };
+  const rootCauses = ["PRODUCT", "STOCK", "PRICING", "DELIVERY", "PAYMENT", "SYSTEM", "STAFF_PROCESS", "SUPPLIER", "CUSTOMER_MISUNDERSTANDING", "OTHER"];
+  const methods = ["REPLACEMENT", "REFUND", "REDELIVERY", "ACCOUNT_OR_DATA_CORRECTION", "INFORMATION_GIVEN", "TECHNICAL_FIX", "ESCALATION_TO_SUPPLIER", "GOODWILL_CREDIT", "OTHER"];
+  const outcomes = ["SOLVED", "PARTLY_SOLVED", "NOT_SOLVED"];
+  if (!actor
+    || typeof body.root_cause !== "string" || !rootCauses.includes(body.root_cause)
+    || typeof body.method !== "string" || !methods.includes(body.method)
+    || typeof body.outcome !== "string" || !outcomes.includes(body.outcome)
+    || typeof body.preventable !== "string" || !["YES", "NO", "UNSURE"].includes(body.preventable)) {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Complete root_cause, method, outcome and preventable values are required." });
+    return;
+  }
+  try {
+    const result = await crmRepository.resolveCase(String(request.params.caseId), {
+      rootCause: body.root_cause,
+      method: body.method,
+      outcome: body.outcome,
+      preventable: body.preventable as "YES" | "NO" | "UNSURE",
+      improvementCode: typeof body.improvement_code === "string" ? body.improvement_code : null
+    }, actor, request.header("idempotency-key"));
+    response.status(result.status).json(result.body);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/cases/:caseId/interactions", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { interaction_type?: unknown; direction?: unknown; contact_channel?: unknown; body?: unknown };
+  if (!actor
+    || typeof body.interaction_type !== "string" || !["MESSAGE", "CALL", "NOTE"].includes(body.interaction_type)
+    || typeof body.direction !== "string" || !["INBOUND", "OUTBOUND", "INTERNAL"].includes(body.direction)) {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "interaction_type and direction contain invalid values." });
+    return;
+  }
+  try {
+    const result = await crmRepository.addInteraction(String(request.params.caseId), {
+      type: body.interaction_type,
+      direction: body.direction,
+      contactChannel: typeof body.contact_channel === "string" ? body.contact_channel : undefined,
+      body: typeof body.body === "string" ? body.body : undefined
+    }, actor);
+    response.status(201).json(result);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/cases/:caseId/survey", async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const body = request.body as { rating?: unknown; effort_rating?: unknown; nps_rating?: unknown };
+  if (typeof body.rating !== "number" || body.rating < 1 || body.rating > 5
+    || (body.effort_rating !== undefined && (typeof body.effort_rating !== "number" || body.effort_rating < 1 || body.effort_rating > 5))
+    || (body.nps_rating !== undefined && (typeof body.nps_rating !== "number" || body.nps_rating < 0 || body.nps_rating > 10))) {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Survey ratings are outside their allowed ranges." });
+    return;
+  }
+  try {
+    const result = await crmRepository.addSurvey(
+      String(request.params.caseId),
+      body.rating,
+      typeof body.effort_rating === "number" ? body.effort_rating : undefined,
+      typeof body.nps_rating === "number" ? body.nps_rating : undefined
+    );
+    response.status(201).json(result);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/cases/:caseId/timeline", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    const actor = crmActorForRequest(request);
+    const canViewAll = actor?.role === "SUPPORT_LEAD" || actor?.role === "ADMIN";
+    const timeline = await crmRepository.getTimeline(
+      String(request.params.caseId),
+      actor?.userId,
+      canViewAll
+    );
+    if (!timeline) {
+      response.status(404).json({ type: "https://shopsmart.invalid/problems/not-found", title: "Not found", status: 404, detail: "Case not found." });
+      return;
+    }
+    response.json(timeline);
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/users", requireAdmin, requirePermission("support:reply"), async (_request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    response.json(await crmRepository.listUsers());
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/requests", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const body = request.body as {
+    customer_ref?: unknown;
+    subject_email?: unknown;
+    type?: unknown;
+    identity_verified?: unknown;
+  };
+  const types = ["ACCESS", "CORRECTION", "DELETION"];
+  if (typeof body.customer_ref !== "string"
+    || typeof body.type !== "string"
+    || !types.includes(body.type)
+    || typeof body.identity_verified !== "boolean") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "customer_ref, type and identity_verified are required." });
+    return;
+  }
+  try {
+    response.status(201).json(await crmRepository.openPrivacyRequest({
+      customerRef: body.customer_ref,
+      subjectEmail: typeof body.subject_email === "string" ? body.subject_email : undefined,
+      requestType: body.type as "ACCESS" | "CORRECTION" | "DELETION",
+      identityVerified: body.identity_verified
+    }));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/privacy/requests", requireAdmin, requireAnyPermission("support:view", "support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    response.json(await crmRepository.listPrivacyRequests(
+      typeof request.query.status === "string" ? request.query.status : undefined
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/requests/:requestId/complete", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  if (!actor) {
+    response.status(401).json({ error: "Admin session is invalid" });
+    return;
+  }
+  const body = request.body as { export_url?: unknown; sha256?: unknown };
+  try {
+    response.json(await crmRepository.completePrivacyRequest(String(request.params.requestId), {
+      exportUrl: typeof body.export_url === "string" ? body.export_url : undefined,
+      sha256: typeof body.sha256 === "string" ? body.sha256 : undefined,
+      completedBy: actor
+    }));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/requests/:requestId/verify", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { evidence?: unknown };
+  if (!actor || typeof body.evidence !== "string") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Verification evidence is required." });
+    return;
+  }
+  try {
+    response.json(await crmRepository.verifyPrivacyIdentity(
+      String(request.params.requestId),
+      body.evidence,
+      actor
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/requests/:requestId/deletion/approve", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { evidence?: unknown };
+  if (!actor || typeof body.evidence !== "string") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Deletion approval evidence is required." });
+    return;
+  }
+  try {
+    response.json(await crmRepository.approveDeletion(
+      String(request.params.requestId),
+      body.evidence,
+      actor
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/requests/:requestId/deletion/execute", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { evidence?: unknown };
+  if (!actor || typeof body.evidence !== "string") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Deletion execution evidence is required." });
+    return;
+  }
+  try {
+    response.json(await crmRepository.executeDeletion(
+      String(request.params.requestId),
+      body.evidence,
+      actor
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.put("/api/v1/customers/:customerRef/consent", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const body = request.body as { purpose?: unknown; value?: unknown; consent_text_version?: unknown };
+  if (!actor
+    || typeof body.purpose !== "string"
+    || typeof body.value !== "boolean"
+    || typeof body.consent_text_version !== "string") {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "purpose, value and consent_text_version are required." });
+    return;
+  }
+  try {
+    response.json(await crmRepository.setConsent(
+      String(request.params.customerRef),
+      body.purpose,
+      body.value,
+      body.consent_text_version,
+      actor
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/customers/:customerRef/unsubscribe", async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const body = request.body as { campaign_id?: unknown };
+  try {
+    await crmRepository.unsubscribe(
+      String(request.params.customerRef),
+      typeof body.campaign_id === "string" ? body.campaign_id : null
+    );
+    response.status(200).json({ unsubscribed: true });
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.post("/api/v1/privacy/retention/:runType", requireAdmin, requirePermission("support:reply"), async (request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  const actor = crmActorForRequest(request);
+  const runType = String(request.params.runType).toUpperCase();
+  if (!actor || !["NOTES", "COMPLAINTS", "ACCESS_LOGS", "EXPORTS"].includes(runType)) {
+    response.status(400).json({ type: "https://shopsmart.invalid/problems/validation", title: "Validation", status: 400, detail: "Invalid retention run type." });
+    return;
+  }
+  try {
+    response.status(201).json(await crmRepository.runRetention(
+      runType as "NOTES" | "COMPLAINTS" | "ACCESS_LOGS" | "EXPORTS",
+      actor
+    ));
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/crm/weaknesses", requireAdmin, requireAnyPermission("support:view", "support:reply", "dashboard:view"), async (_request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    response.json(await crmRepository.getWeaknessDashboard());
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+app.get("/api/v1/crm/dq", requireAdmin, requireAnyPermission("support:view", "support:reply", "data_quality:view"), async (_request, response) => {
+  if (!crmRepository) {
+    crmUnavailable(response);
+    return;
+  }
+  try {
+    response.json(await crmRepository.getDataQualityStatus());
+  } catch (error) {
+    crmError(error, response);
+  }
+});
+
+if (crmRepository) {
+  const processCrmEscalations = () => {
+    void crmRepository.processSlaEscalations().catch(() => undefined);
+  };
+  processCrmEscalations();
+  setInterval(processCrmEscalations, 60_000).unref();
+}
 
 const workspaceRoot = [
   resolve(process.cwd()),

@@ -362,6 +362,61 @@ tbody tr:hover, tbody tr.selected { background: #edf5f1; }
 .access-denied h2 { margin-top: 0; }
 .access-denied p { margin-bottom: 0; color: var(--muted); }
 .support-workspace { display: grid; grid-template-columns: minmax(280px, .75fr) minmax(0, 1.25fr); gap: 16px; min-height: 680px; }
+.crm-workspace { display: grid; grid-template-columns: minmax(280px, .75fr) minmax(0, 1.25fr); gap: 16px; min-height: 680px; }
+.crm-list, .crm-detail { min-width: 0; padding: 20px; }
+.crm-filters { display: grid; grid-template-columns: 145px 1fr 140px; gap: 10px; margin: 14px 0; }
+.crm-filters label { display: grid; gap: 5px; color: var(--muted); font-size: .76rem; font-weight: 800; }
+.crm-filters input, .crm-filters select, .crm-actions select, .crm-resolution select, .crm-resolution input { width: 100%; min-height: 38px; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: white; color: var(--text); }
+.crm-case-list { display: grid; gap: 7px; max-height: 580px; overflow: auto; }
+.crm-case-list button { display: grid; gap: 4px; width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: white; text-align: left; }
+.crm-case-list button.selected { border-color: var(--green2); background: #f2f7f4; }
+.crm-case-list button > span { display: flex; justify-content: space-between; align-items: center; }
+.crm-status { display: inline-flex; width: fit-content; padding: 4px 7px; border-radius: 999px; background: #edf0ee; color: #46544d; font-size: .68rem; font-weight: 900; }
+.crm-status.open, .crm-status.escalated { background: #fff1c7; color: #806000; }
+.crm-status.resolved { background: #dff2e6; color: #237343; }
+.crm-status.closed { background: #edf0ee; color: #5d6862; }
+.crm-detail { max-height: calc(100vh - 210px); overflow-y: auto; }
+.crm-detail-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; padding-bottom: 13px; border-bottom: 1px solid var(--border); }
+.crm-detail-heading h2 { margin: 3px 0; }
+.crm-sla-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.crm-sla-grid div { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; }
+.crm-sla-grid small { color: var(--muted); }
+.crm-sla-grid .overdue { color: #a33a3a; }
+.crm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.crm-actions label { display: grid; gap: 5px; color: var(--muted); font-size: .76rem; font-weight: 800; }
+.crm-interaction { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.crm-interaction textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+.crm-resolution { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.crm-resolution h3 { margin: 0; }
+.crm-resolution > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.crm-resolution label { display: grid; gap: 5px; color: var(--muted); font-size: .76rem; font-weight: 800; }
+.crm-timeline { display: grid; gap: 7px; margin-top: 14px; }
+.crm-timeline article { padding: 9px 10px; border-left: 3px solid var(--green2); background: #f7f9f8; }
+.crm-timeline article small { color: var(--muted); }
+.crm-timeline article p { margin: 4px 0 0; }
+.crm-r2, .crm-dq { margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.crm-r2-kpis, .crm-dq-counts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.crm-r2-kpis div, .crm-dq-counts div { display: grid; gap: 4px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; }
+.crm-r2-kpis small, .crm-dq-counts small { color: var(--muted); }
+.crm-r2-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.crm-r2-grid article { padding: 10px; border: 1px solid var(--border); border-radius: 7px; }
+.crm-r2-grid article h4 { margin: 0 0 8px; }
+.crm-r2-grid article div { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.crm-r2-grid article small { grid-column: 1 / -1; color: var(--muted); }
+.crm-dq-counts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.crm-dq-checks { display: grid; gap: 6px; }
+.crm-dq-checks div { display: grid; grid-template-columns: 55px 180px 1fr; align-items: center; gap: 8px; padding: 7px; background: #f7f9f8; }
+.crm-dq-checks .pass { color: #237343; }
+.crm-dq-checks .fail { color: #a33a3a; }
+.crm-privacy { margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.crm-privacy h3 { margin: 0 0 8px; }
+.crm-privacy-list { display: grid; gap: 7px; }
+.crm-privacy-list article { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 8px; background: #f7f9f8; }
+.crm-privacy-list article div { display: flex; justify-content: space-between; grid-column: 1 / -1; }
+.crm-privacy-list article small { color: var(--muted); }
+.crm-privacy-list article button { grid-column: 2; grid-row: 2; }
+.crm-privacy-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.crm-privacy-actions button { grid-column: auto; grid-row: auto; }
 .support-inbox, .support-thread { min-width: 0; padding: 20px; }
 .support-filter { display: grid; gap: 6px; margin: 14px 0; color: var(--muted); font-size: .78rem; font-weight: 800; }
 .support-filter select, .support-reply-form textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: white; color: var(--green); }
@@ -528,6 +583,13 @@ tbody tr:hover, tbody tr.selected { background: #edf5f1; }
 
 @media (max-width: 800px) {
   .support-workspace { grid-template-columns: 1fr; }
+  .crm-workspace { grid-template-columns: 1fr; }
+  .crm-detail { max-height: none; }
+  .crm-sla-grid { grid-template-columns: 1fr 1fr; }
+  .crm-resolution > div { grid-template-columns: 1fr 1fr; }
+  .crm-r2-kpis, .crm-dq-counts { grid-template-columns: 1fr 1fr; }
+  .crm-r2-grid { grid-template-columns: 1fr; }
+  .crm-dq-checks div { grid-template-columns: 55px 1fr; }
   .support-inbox { max-height: 520px; }
   .support-conversation-list { max-height: 360px; }
   .inventory-filters { grid-template-columns: 1fr 1fr; }
