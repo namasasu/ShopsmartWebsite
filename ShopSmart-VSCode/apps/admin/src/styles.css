@@ -451,6 +451,7 @@ tbody tr:hover, tbody tr.selected { background: #edf5f1; }
 .support-message-list { display: flex; flex-direction: column; gap: 12px; min-height: 220px; max-height: 500px; overflow: auto; padding: 4px; }
 .support-message { align-self: start; width: min(88%, 560px); padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px 10px 10px 3px; background: white; }
 .support-message.admin { align-self: end; border-color: #bdd8c8; background: #eaf4ee; }
+.support-message.ai { border-color: #cbd6e8; background: #eef3fa; }
 .support-message > div { display: flex; justify-content: space-between; gap: 10px; }
 .support-message strong { font-size: .8rem; }
 .support-message time { color: var(--muted); font-size: .68rem; }

@@ -141,14 +141,14 @@ interface SupportConversation {
   created_at: string;
   updated_at: string;
   last_message?: string;
-  last_sender_type?: "customer" | "admin";
+  last_sender_type?: "customer" | "admin" | "ai";
   message_count?: number;
 }
 
 interface SupportMessage {
   message_id: string;
   conversation_id: string;
-  sender_type: "customer" | "admin";
+  sender_type: "customer" | "admin" | "ai";
   sender_name: string;
   body: string;
   created_at: string;
@@ -716,11 +716,9 @@ function App() {
           />
         )}
         {page === "Support" && (
-          <CrmView
+          <SupportView
             adminToken={adminToken}
-            adminUserId={adminUserId}
             canReply={hasPermission("support:reply")}
-            canManage={hasPermission("access:manage")}
             onError={setError}
             onNotice={setNotice}
           />
