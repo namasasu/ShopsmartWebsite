@@ -149,6 +149,7 @@ export interface SupportConversationRecord {
   customer_name: string;
   customer_email: string;
   access_token_hash: string;
+  crm_case_id: string | null;
   status: "open" | "resolved";
   lifecycle_status: "New" | "Open" | "Pending customer" | "Escalated" | "Resolved" | "Closed";
   category: "payment_issue" | "privacy_complaint" | "return_refund" | "general";
@@ -366,6 +367,7 @@ export class InventoryStore {
         customer_name TEXT NOT NULL,
         customer_email TEXT NOT NULL,
         access_token_hash TEXT NOT NULL,
+        crm_case_id TEXT,
         status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
         assigned_admin_id TEXT,
         lifecycle_status TEXT NOT NULL DEFAULT 'New',
@@ -381,7 +383,7 @@ export class InventoryStore {
       CREATE TABLE IF NOT EXISTS support_messages (
         message_id TEXT PRIMARY KEY,
         conversation_id TEXT NOT NULL REFERENCES support_conversations(conversation_id),
-        sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'admin')),
+        sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'admin', 'ai')),
         sender_id TEXT,
         sender_name TEXT NOT NULL,
         body TEXT NOT NULL,
@@ -422,11 +424,32 @@ export class InventoryStore {
       ["category", "TEXT NOT NULL DEFAULT 'general'"],
       ["priority", "TEXT NOT NULL DEFAULT 'Normal'"],
       ["due_at", "TEXT"],
-      ["resolved_at", "TEXT"]
+      ["resolved_at", "TEXT"],
+      ["crm_case_id", "TEXT"]
     ]) {
       if (!supportConversationColumns.some((column) => column.name === columnName)) {
         this.database.exec(`ALTER TABLE support_conversations ADD COLUMN ${columnName} ${declaration}`);
       }
+    }
+    const supportMessagesTable = this.database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'support_messages'").get() as { sql: string } | undefined;
+    if (supportMessagesTable && !supportMessagesTable.sql.includes("'ai'")) {
+      this.database.exec(`
+        ALTER TABLE support_messages RENAME TO support_messages_legacy;
+        CREATE TABLE support_messages (
+          message_id TEXT PRIMARY KEY,
+          conversation_id TEXT NOT NULL REFERENCES support_conversations(conversation_id),
+          sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'admin', 'ai')),
+          sender_id TEXT,
+          sender_name TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO support_messages(message_id, conversation_id, sender_type, sender_id, sender_name, body, created_at)
+          SELECT message_id, conversation_id, sender_type, sender_id, sender_name, body, created_at
+          FROM support_messages_legacy;
+        DROP TABLE support_messages_legacy;
+        CREATE INDEX support_messages_conversation_time ON support_messages(conversation_id, created_at);
+      `);
     }
     this.database.prepare(`
       INSERT OR IGNORE INTO inventory_locations(location_id, code, name, gln, latitude, longitude)
@@ -753,10 +776,10 @@ export class InventoryStore {
     this.database.prepare(`
       INSERT INTO support_conversations(
         conversation_id, customer_id, customer_name, customer_email, access_token_hash,
-        status, lifecycle_status, category, priority, assigned_admin_id, due_at, resolved_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        crm_case_id, status, lifecycle_status, category, priority, assigned_admin_id, due_at, resolved_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(input.conversation_id, input.customer_id, input.customer_name, input.customer_email,
-      input.access_token_hash, input.status, input.lifecycle_status, input.category, input.priority,
+      input.access_token_hash, input.crm_case_id, input.status, input.lifecycle_status, input.category, input.priority,
       input.assigned_admin_id, input.due_at, input.resolved_at, input.created_at, input.updated_at);
     return this.getSupportConversation(input.conversation_id);
   }
@@ -887,6 +910,7 @@ Be concise, friendly, and professional. If you cannot help, escalate to a human 
     category?: SupportConversationRecord["category"];
     priority?: SupportConversationRecord["priority"];
     assigned_admin_id?: string | null;
+    crm_case_id?: string | null;
   }) {
     const current = this.getSupportConversation(conversationId);
     if (!current) return undefined;
@@ -895,12 +919,13 @@ Be concise, friendly, and professional. If you cannot help, escalate to a human 
     const category = patch.category ?? current.category;
     const priority = patch.priority ?? current.priority;
     const assignedAdminId = patch.assigned_admin_id === undefined ? current.assigned_admin_id : patch.assigned_admin_id;
+    const crmCaseId = patch.crm_case_id === undefined ? current.crm_case_id : patch.crm_case_id;
     const now = new Date().toISOString();
     const resolvedAt = status === "resolved" ? (current.resolved_at ?? now) : null;
     this.database.prepare(`
       UPDATE support_conversations SET status = ?, lifecycle_status = ?, category = ?, priority = ?,
-        assigned_admin_id = ?, resolved_at = ?, updated_at = ? WHERE conversation_id = ?
-    `).run(status, lifecycleStatus, category, priority, assignedAdminId, resolvedAt, now, conversationId);
+        assigned_admin_id = ?, crm_case_id = ?, resolved_at = ?, updated_at = ? WHERE conversation_id = ?
+    `).run(status, lifecycleStatus, category, priority, assignedAdminId, crmCaseId, resolvedAt, now, conversationId);
     return this.getSupportConversation(conversationId);
   }
 
@@ -924,6 +949,7 @@ Be concise, friendly, and professional. If you cannot help, escalate to a human 
       customer_name: String(row.customer_name),
       customer_email: String(row.customer_email),
       access_token_hash: String(row.access_token_hash),
+      crm_case_id: row.crm_case_id ? String(row.crm_case_id) : null,
       status: String(row.status) as SupportConversationRecord["status"],
       lifecycle_status: (String(row.lifecycle_status ?? "New")) as SupportConversationRecord["lifecycle_status"],
       category: (String(row.category ?? "general")) as SupportConversationRecord["category"],

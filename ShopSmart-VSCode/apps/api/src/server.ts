@@ -472,6 +472,55 @@ function crmActorForRequest(request: Request): CrmActor | null {
   };
 }
 
+async function syncSupportConversationToCrm(
+  conversation: SupportConversationRecord,
+  message: SupportMessageRecord,
+  direction: "INBOUND" | "OUTBOUND" = "INBOUND"
+) {
+  if (!crmRepository) return null;
+
+  const actor: CrmActor = {
+    email: "chat@shopsmart.local",
+    name: "ShopSmart Chat",
+    role: "SUPPORT_AGENT"
+  };
+  const categoryMap: Record<SupportConversationRecord["category"], "PAYMENT" | "DELIVERY_ORDER" | "RETURN_REFUND" | "PRODUCT_QUALITY_STOCK" | "PRIVACY_COMPLAINT" | "OTHER"> = {
+    payment_issue: "PAYMENT",
+    privacy_complaint: "PRIVACY_COMPLAINT",
+    return_refund: "RETURN_REFUND",
+    general: "OTHER"
+  };
+  const priorityMap: Record<SupportConversationRecord["priority"], "URGENT" | "HIGH" | "NORMAL" | "LOW"> = {
+    Urgent: "URGENT",
+    High: "HIGH",
+    Normal: "NORMAL",
+    Low: "LOW"
+  };
+
+  let crmCaseId = conversation.crm_case_id;
+  if (!crmCaseId) {
+    const created = await crmRepository.createCase({
+      customerRef: conversation.customer_id,
+      customerVerified: Boolean(conversation.customer_id),
+      orderId: null,
+      contactChannel: "WEB",
+      category: categoryMap[conversation.category],
+      priority: priorityMap[conversation.priority],
+      openingNote: `Storefront chat ${conversation.conversation_id} from ${conversation.customer_name} (${conversation.customer_email})`
+    }, actor, `support-chat-${conversation.conversation_id}`);
+    crmCaseId = String(created.body.case_id);
+    inventoryStore.updateSupportConversation(conversation.conversation_id, { crm_case_id: crmCaseId });
+  }
+
+  await crmRepository.addInteraction(crmCaseId, {
+    type: "MESSAGE",
+    direction,
+    contactChannel: "WEB",
+    body: `${message.sender_name}: ${message.body}`
+  }, actor);
+  return crmCaseId;
+}
+
 function crmUnavailable(response: Response) {
   response.status(503).json({
     type: "https://shopsmart.invalid/problems/crm-unavailable",
@@ -579,6 +628,7 @@ app.get("/api/v1/cases", requireAdmin, requireAnyPermission("support:view", "sup
   const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 200);
   const actor = crmActorForRequest(request);
   const canViewAll = actor?.role === "SUPPORT_LEAD"
+    || actor?.role === "SUPPORT_AGENT"
     || actor?.role === "ADMIN";
   try {
     const result = await crmRepository.listCases({
@@ -1328,6 +1378,7 @@ app.post("/api/support/conversations", limitSupportMessages, async (request, res
     customer_name: name,
     customer_email: email,
     access_token_hash: createHash("sha256").update(accessToken).digest("hex"),
+    crm_case_id: null,
     status: "open",
     lifecycle_status: "New",
     category: "general",
@@ -1349,6 +1400,8 @@ app.post("/api/support/conversations", limitSupportMessages, async (request, res
     created_at: now
   };
   inventoryStore.addSupportMessage(message);
+  void syncSupportConversationToCrm(conversation, message)
+    .catch((error) => console.error("CRM chat sync failed:", error));
   const notification = await sendSupportEmail(
     `New ShopSmart support chat from ${name}`,
     `A customer started a support conversation.\n\nName: ${name}\nEmail: ${email}\nConversation: ${conversation.conversation_id}\n\n${messageBody}`,
@@ -1413,6 +1466,8 @@ app.post("/api/support/conversations/:conversationId/messages", limitSupportMess
     `A customer replied to a support conversation.\n\nName: ${conversation.customer_name}\nEmail: ${conversation.customer_email}\nConversation: ${conversation.conversation_id}\n\n${messageBody}`,
     `${conversation.conversation_id}/${message.message_id}`
   );
+  void syncSupportConversationToCrm(conversation, message)
+    .catch((error) => console.error("CRM chat sync failed:", error));
 
   // Trigger AI response (fire-and-forget)
   void aiAgent.processMessage(conversation.conversation_id, messageBody, conversation.customer_name)
@@ -1467,6 +1522,8 @@ app.post("/api/admin/support/conversations/:conversationId/messages", requireAdm
     created_at: new Date().toISOString()
   };
   inventoryStore.addSupportMessage(message, staff.user_id);
+  void syncSupportConversationToCrm(conversation, message, "OUTBOUND")
+    .catch((error) => console.error("CRM chat sync failed:", error));
   response.status(201).json({ message, conversation: publicSupportConversation(inventoryStore.getSupportConversation(conversation.conversation_id)!) });
 });
 
@@ -3283,4 +3340,19 @@ const paymentExpiryTimer = setInterval(() => {
 paymentExpiryTimer.unref();
 app.listen(port, () => {
   console.log(`ShopSmart API listening on http://localhost:${port}`);
+  if (crmRepository) {
+    void (async () => {
+      const conversations = inventoryStore.listSupportConversations("all");
+      for (const conversation of conversations) {
+        if (conversation.crm_case_id) continue;
+        const messages = inventoryStore.listSupportMessages(conversation.conversation_id);
+        if (messages.length === 0) continue;
+        try {
+          await syncSupportConversationToCrm(conversation, messages[0], "INBOUND");
+        } catch (error) {
+          console.error(`CRM backfill failed for ${conversation.conversation_id}:`, error);
+        }
+      }
+    })();
+  }
 });
