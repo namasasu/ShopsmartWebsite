@@ -20,6 +20,8 @@ services:
         value: https://shopsmart-storefront.onrender.com
       - key: SHOPSMART_PUBLIC_API_URL
         value: https://shopsmart-api-pr60.onrender.com
+      - key: SHOPSMART_CRM_DATABASE_URL
+        sync: false
       - key: PAYFAST_ENABLED
         value: "false"
 
