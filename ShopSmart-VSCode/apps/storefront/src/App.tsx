@@ -150,6 +150,7 @@ function App() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [cartPulse, setCartPulse] = useState(false);
   const [step, setStep] = useState<"cart" | "checkout" | "confirmation">("cart");
   const [quickView, setQuickView] = useState<Product | null>(null);
   const [quickViewImage, setQuickViewImage] = useState<string | null>(null);
@@ -381,6 +382,32 @@ function App() {
   const availableSubcategories = catalogue.subcategories;
   const visibleProducts = catalogue.items;
 
+  useEffect(() => {
+    if (!cartPulse) return;
+    const timer = window.setTimeout(() => setCartPulse(false), 520);
+    return () => window.clearTimeout(timer);
+  }, [cartPulse]);
+
+  useEffect(() => {
+    const items = document.querySelectorAll<HTMLElement>(".category-card, .product-card, .promise-grid article");
+    if (!("IntersectionObserver" in window)) {
+      items.forEach((item) => item.classList.add("is-visible"));
+      return;
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-visible");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+
+    items.forEach((item) => observer.observe(item));
+    return () => observer.disconnect();
+  }, [visibleProducts, category]);
+
   const productMap = useMemo(
     () => new Map(products.map((product) => [product.sku, product])),
     [products]
@@ -451,6 +478,7 @@ function App() {
         ? current.map((line) => line.sku === sku ? { ...line, quantity: line.quantity + 1 } : line)
         : [...current, { sku, quantity: 1 }];
     });
+    setCartPulse(true);
     emit("add_to_cart", { sku, quantity: 1, unit_price: product.price }, "ecom.clickstream");
   };
 
@@ -613,7 +641,7 @@ function App() {
         </nav>
         <button className="survey-button" type="button" onClick={() => setQuestionnaireOpen(true)}>Feedback survey</button>
         <button className="account-button" onClick={() => { setAccountInitialMode("login"); setAccountReturnToCheckout(false); setAccountOpen(true); }}>Account</button>
-        <button className="cart-button" onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
+        <button className={`cart-button${cartPulse ? " cart-pulse" : ""}`} onClick={() => { setDrawerOpen(true); setStep("cart"); }}>
           Cart <span>{cartCount}</span>
         </button>
       </header>
@@ -654,17 +682,37 @@ function App() {
               <a className="text-link" href="#about">Why ShopSmart <span>→</span></a>
             </div>
           </div>
-          <div className="hero-deal">
-            <img src="/images/hero.jpg" alt="Fresh groceries arranged on a market table" />
-            <div className="hero-deal-content">
-              <span className="deal-label">Today&apos;s deal</span>
-              <h2>Biltong, 250g</h2>
-              <div className="price-line">
-                <strong>{money(89.99)}</strong>
-                <del>{money(109.99)}</del>
+          <div className="hero-visual" aria-label="Featured product">
+            <span className="hero-orbit hero-orbit-one" aria-hidden="true" />
+            <span className="hero-orbit hero-orbit-two" aria-hidden="true" />
+            <span className="hero-spark hero-spark-one" aria-hidden="true">★</span>
+            <span className="hero-spark hero-spark-two" aria-hidden="true">◆</span>
+            <div
+              className="hero-deal"
+              onMouseMove={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                const x = (event.clientX - rect.left) / rect.width - 0.5;
+                const y = (event.clientY - rect.top) / rect.height - 0.5;
+                event.currentTarget.style.setProperty("--tilt-x", `${x * 5}deg`);
+                event.currentTarget.style.setProperty("--tilt-y", `${y * -5}deg`);
+              }}
+              onMouseLeave={(event) => {
+                event.currentTarget.style.setProperty("--tilt-x", "0deg");
+                event.currentTarget.style.setProperty("--tilt-y", "0deg");
+              }}
+            >
+              <img src="/images/hero.jpg" alt="Fresh groceries arranged on a market table" />
+              <div className="hero-deal-content">
+                <span className="deal-label">Today&apos;s deal</span>
+                <h2>Biltong, 250g</h2>
+                <div className="price-line">
+                  <strong>{money(89.99)}</strong>
+                  <del>{money(109.99)}</del>
+                </div>
+                <button onClick={() => addToCart("SS-GR-002")}>Add to cart</button>
               </div>
-              <button onClick={() => addToCart("SS-GR-002")}>Add to cart</button>
             </div>
+            <span className="hero-badge hero-badge-delivery">Free delivery<br /><strong>over R500</strong></span>
           </div>
         </section>
 
@@ -689,7 +737,22 @@ function App() {
               { name: "Tech", image: "https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=1000&q=85", text: "Audio, mobile accessories and desk essentials" },
               { name: "Fashion", image: "https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=1000&q=85", text: "Everyday clothes and shoes for men, women and kids" }
             ] as const).map((categoryCard) => (
-              <button className="category-card" key={categoryCard.name} onClick={() => browseCategory(categoryCard.name)}>
+              <button
+                className="category-card"
+                key={categoryCard.name}
+                onClick={() => browseCategory(categoryCard.name)}
+                onMouseMove={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const x = (event.clientX - rect.left) / rect.width - 0.5;
+                  const y = (event.clientY - rect.top) / rect.height - 0.5;
+                  event.currentTarget.style.setProperty("--card-x", `${x * 7}deg`);
+                  event.currentTarget.style.setProperty("--card-y", `${y * -7}deg`);
+                }}
+                onMouseLeave={(event) => {
+                  event.currentTarget.style.setProperty("--card-x", "0deg");
+                  event.currentTarget.style.setProperty("--card-y", "0deg");
+                }}
+              >
                 <img src={categoryCard.image} alt="" loading="lazy" />
                 <span className="category-card-overlay" />
                 <span className="category-card-copy">

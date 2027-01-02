@@ -790,6 +790,12 @@ export class InventoryStore {
     return row ? this.mapSupportConversation(row) : undefined;
   }
 
+  getSupportConversationByCrmCaseId(crmCaseId: string): SupportConversationRecord | undefined {
+    const row = this.database.prepare("SELECT * FROM support_conversations WHERE crm_case_id = ?")
+      .get(crmCaseId) as Record<string, unknown> | undefined;
+    return row ? this.mapSupportConversation(row) : undefined;
+  }
+
   listSupportConversations(status: "open" | "resolved" | "all" = "open") {
     const condition = status === "all" ? "" : "WHERE c.status = ?";
     const rows = this.database.prepare(`

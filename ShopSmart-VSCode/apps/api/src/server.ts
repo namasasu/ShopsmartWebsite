@@ -509,6 +509,7 @@ async function syncSupportConversationToCrm(
       openingNote: `Storefront chat ${conversation.conversation_id} from ${conversation.customer_name} (${conversation.customer_email})`
     }, actor, `support-chat-${conversation.conversation_id}`);
     crmCaseId = String(created.body.case_id);
+    conversation.crm_case_id = crmCaseId;
     inventoryStore.updateSupportConversation(conversation.conversation_id, { crm_case_id: crmCaseId });
   }
 
@@ -519,6 +520,23 @@ async function syncSupportConversationToCrm(
     body: `${message.sender_name}: ${message.body}`
   }, actor);
   return crmCaseId;
+}
+
+function syncCrmStatusToSupport(caseId: string, crmStatus: string) {
+  const conversation = inventoryStore.getSupportConversationByCrmCaseId(caseId);
+  if (!conversation) return;
+  const lifecycleByCrmStatus: Record<string, SupportConversationRecord["lifecycle_status"]> = {
+    NEW: "New",
+    OPEN: "Open",
+    PENDING_CUSTOMER: "Pending customer",
+    ESCALATED: "Escalated",
+    RESOLVED: "Resolved",
+    CLOSED: "Closed"
+  };
+  inventoryStore.updateSupportConversation(conversation.conversation_id, {
+    lifecycle_status: lifecycleByCrmStatus[crmStatus] ?? conversation.lifecycle_status,
+    status: crmStatus === "RESOLVED" || crmStatus === "CLOSED" ? "resolved" : "open"
+  });
 }
 
 function crmUnavailable(response: Response) {
@@ -688,6 +706,10 @@ app.post("/api/v1/cases/:caseId/assignments", requireAdmin, requirePermission("s
   }
   try {
     const result = await crmRepository.assignCase(String(request.params.caseId), body.user_id, body.reason, actor, request.header("idempotency-key"));
+    const conversation = inventoryStore.getSupportConversationByCrmCaseId(String(request.params.caseId));
+    if (conversation) {
+      inventoryStore.updateSupportConversation(conversation.conversation_id, { assigned_admin_id: body.user_id });
+    }
     response.status(result.status).json(result.body);
   } catch (error) {
     crmError(error, response);
@@ -714,6 +736,7 @@ app.post("/api/v1/cases/:caseId/transitions", requireAdmin, requirePermission("s
       typeof body.note === "string" ? body.note : undefined,
       request.header("idempotency-key")
     );
+    syncCrmStatusToSupport(String(request.params.caseId), body.to_status);
     response.status(result.status).json(result.body);
   } catch (error) {
     crmError(error, response);
@@ -752,6 +775,7 @@ app.post("/api/v1/cases/:caseId/resolution", requireAdmin, requirePermission("su
       preventable: body.preventable as "YES" | "NO" | "UNSURE",
       improvementCode: typeof body.improvement_code === "string" ? body.improvement_code : null
     }, actor, request.header("idempotency-key"));
+    syncCrmStatusToSupport(String(request.params.caseId), "RESOLVED");
     response.status(result.status).json(result.body);
   } catch (error) {
     crmError(error, response);
@@ -778,6 +802,20 @@ app.post("/api/v1/cases/:caseId/interactions", requireAdmin, requirePermission("
       contactChannel: typeof body.contact_channel === "string" ? body.contact_channel : undefined,
       body: typeof body.body === "string" ? body.body : undefined
     }, actor);
+    if (body.interaction_type === "MESSAGE" && body.direction === "OUTBOUND" && typeof body.body === "string" && body.body.trim()) {
+      const conversation = inventoryStore.getSupportConversationByCrmCaseId(String(request.params.caseId));
+      if (conversation) {
+        inventoryStore.addSupportMessage({
+          message_id: randomUUID(),
+          conversation_id: conversation.conversation_id,
+          sender_type: "admin",
+          sender_id: actor.userId ?? null,
+          sender_name: actor.name,
+          body: body.body.trim(),
+          created_at: new Date().toISOString()
+        });
+      }
+    }
     response.status(201).json(result);
   } catch (error) {
     crmError(error, response);
@@ -1530,7 +1568,7 @@ app.post("/api/admin/support/conversations/:conversationId/messages", requireAdm
   response.status(201).json({ message, conversation: publicSupportConversation(inventoryStore.getSupportConversation(conversation.conversation_id)!) });
 });
 
-app.patch("/api/admin/support/conversations/:conversationId", requireAdmin, requirePermission("support:reply"), (request, response) => {
+app.patch("/api/admin/support/conversations/:conversationId", requireAdmin, requirePermission("support:reply"), async (request, response) => {
   const conversation = inventoryStore.getSupportConversation(String(request.params.conversationId));
   const staff = adminUserForRequest(request);
   if (!conversation || !staff) {
@@ -1570,6 +1608,65 @@ app.patch("/api/admin/support/conversations/:conversationId", requireAdmin, requ
     ...(typeof body.priority === "string" ? { priority: body.priority as "Urgent" | "High" | "Normal" | "Low" } : {}),
     ...(body.assign_to_me === true ? { assigned_admin_id: staff.user_id } : {})
   });
+
+  if (crmRepository && updated?.crm_case_id) {
+    const actor = crmActorForRequest(request);
+    try {
+      if (body.category !== undefined) {
+        const categoryMap: Record<string, string> = {
+          payment_issue: "PAYMENT",
+          privacy_complaint: "PRIVACY_COMPLAINT",
+          return_refund: "RETURN_REFUND",
+          general: "OTHER"
+        };
+        await crmRepository.updateCaseMetadata(updated.crm_case_id, {
+          category: categoryMap[String(body.category)]
+        }, actor ?? { email: staff.email, name: staff.name, role: "SUPPORT_AGENT" });
+      }
+      if (body.priority !== undefined) {
+        const priorityMap: Record<string, "URGENT" | "HIGH" | "NORMAL" | "LOW"> = {
+          Urgent: "URGENT",
+          High: "HIGH",
+          Normal: "NORMAL",
+          Low: "LOW"
+        };
+        await crmRepository.updateCaseMetadata(updated.crm_case_id, {
+          priority: priorityMap[String(body.priority)]
+        }, actor ?? { email: staff.email, name: staff.name, role: "SUPPORT_AGENT" });
+      }
+      if (body.status === "open" || body.status === "resolved") {
+        await crmRepository.transitionCase(
+          updated.crm_case_id,
+          body.status === "resolved" ? "RESOLVED" : "OPEN",
+          actor ?? { email: staff.email, name: staff.name, role: "SUPPORT_AGENT" }
+        );
+      } else if (typeof body.lifecycle_status === "string") {
+        const crmStatusByLifecycle: Record<string, string> = {
+          New: "NEW",
+          Open: "OPEN",
+          "Pending customer": "PENDING_CUSTOMER",
+          Escalated: "ESCALATED",
+          Resolved: "RESOLVED",
+          Closed: "CLOSED"
+        };
+        await crmRepository.transitionCase(
+          updated.crm_case_id,
+          crmStatusByLifecycle[body.lifecycle_status],
+          actor ?? { email: staff.email, name: staff.name, role: "SUPPORT_AGENT" }
+        );
+      }
+      if (body.assign_to_me === true) {
+        await crmRepository.assignCase(
+          updated.crm_case_id,
+          staff.user_id,
+          "Assigned from SQLite support workspace",
+          actor ?? { email: staff.email, name: staff.name, role: "SUPPORT_AGENT" }
+        );
+      }
+    } catch (error) {
+      console.error("CRM support back-sync failed:", error);
+    }
+  }
   response.json({ conversation: updated ? publicSupportConversation(updated) : null });
 });
 
@@ -3353,7 +3450,13 @@ app.listen(port, () => {
         const messages = inventoryStore.listSupportMessages(conversation.conversation_id);
         if (messages.length === 0) continue;
         try {
-          await syncSupportConversationToCrm(conversation, messages[0], "INBOUND");
+          for (const [index, message] of messages.entries()) {
+            await syncSupportConversationToCrm(
+              conversation,
+              message,
+              index === 0 || message.sender_type === "customer" ? "INBOUND" : "OUTBOUND"
+            );
+          }
         } catch (error) {
           console.error(`CRM backfill failed for ${conversation.conversation_id}:`, error);
         }

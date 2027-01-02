@@ -517,6 +517,51 @@ export class CrmRepository {
     });
   }
 
+  async updateCaseMetadata(
+    caseId: string,
+    metadata: { category?: string; priority?: "URGENT" | "HIGH" | "NORMAL" | "LOW" },
+    actor: CrmActor
+  ) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const actorId = await this.ensureUser(client, actor);
+      await this.setActor(client, actorId);
+      const assignments: string[] = [];
+      const values: unknown[] = [];
+      if (metadata.category) {
+        values.push(metadata.category);
+        assignments.push(`category=$${values.length}::crm.case_category`);
+      }
+      if (metadata.priority) {
+        values.push(metadata.priority);
+        assignments.push(`priority=$${values.length}::crm.case_priority`);
+      }
+      if (assignments.length === 0) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      values.push(caseId);
+      const result = await client.query(
+        `UPDATE crm.cases SET ${assignments.join(", ")} WHERE case_id=$${values.length} RETURNING *`,
+        values
+      );
+      if (!result.rowCount) throw new CrmValidationError("Case not found");
+      await this.appendEvent(client, "case_metadata_changed", "crm.case.lifecycle", {
+        case_id: caseId,
+        category: metadata.category ?? null,
+        priority: metadata.priority ?? null
+      });
+      await client.query("COMMIT");
+      return result.rows[0];
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   resolveCase(caseId: string, input: ResolutionInput, actor: CrmActor, idempotencyKey?: string) {
     const path = `/api/v1/cases/${caseId}/resolution`;
     return this.idempotency("POST", path, idempotencyKey, input, async () => {

@@ -239,6 +239,28 @@ interface AiConversationState {
 const money = (value: number) =>
   new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(value);
 
+const eventLabel = (eventType: string) => {
+  const labels: Record<string, string> = {
+    page_view: "Page views",
+    product_view: "Product views",
+    add_to_cart: "Items added",
+    remove_from_cart: "Items removed",
+    filter_applied: "Filters applied",
+    checkout_started: "Checkouts started",
+    order_placed: "Orders placed",
+    account_login: "Customer sign-ins",
+    account_register: "New registrations",
+    payment_started: "Payments started",
+    payment_completed: "Payments completed",
+    support_chat_started: "Chats started",
+    support_message_sent: "Support messages"
+  };
+  if (labels[eventType]) return labels[eventType];
+  return eventType
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+};
+
 const ADMIN_PAGE_SIZE = 10;
 
 function Pagination({ page, totalPages, total, onPageChange }: {
@@ -1044,7 +1066,7 @@ function CrmView({
   return (
     <section className="crm-workspace">
       <article className="panel crm-list">
-        <div className="panel-heading"><div><h2>CRM cases</h2><p>PostgreSQL operational query management.</p></div></div>
+        <div className="panel-heading"><div><h2>CRM cases</h2><p>PostgreSQL CRM cases with live SQLite support-chat synchronization.</p></div></div>
         <div className="crm-filters">
           <label>Queue<select value={queueView} onChange={(event) => setQueueView(event.target.value as "mine" | "team" | "all")}>
             <option value="mine">My assigned cases</option>
@@ -1633,7 +1655,7 @@ function DashboardView({ dashboard, openDataQuality }: { dashboard: Dashboard; o
           <div className="graph-heading"><div><h2>Orders by hour</h2><p>Current-day order activity</p></div><span>{dashboard.ordersToday} orders</span></div>
           <div className="bar-chart" aria-label="Orders by hour bar chart">
             {dashboard.hourlyOrders.map((item) => (
-              <div key={item.hour}><i style={{ height: `${item.count / maxHourlyOrders * 100}%` }} /><small>{item.hour.slice(0, 2)}</small></div>
+              <div key={item.hour} title={`${item.hour}: ${item.count} ${item.count === 1 ? "order" : "orders"}`}><i style={{ height: `${item.count / maxHourlyOrders * 100}%` }} /><small>{item.hour.slice(0, 2)}</small></div>
             ))}
           </div>
         </article>
@@ -1641,7 +1663,7 @@ function DashboardView({ dashboard, openDataQuality }: { dashboard: Dashboard; o
           <div className="graph-heading"><div><h2>Revenue by category</h2><p>Sales contribution by aisle</p></div><span>{money(dashboard.revenueToday)}</span></div>
           <div className="horizontal-chart">
             {dashboard.categoryRevenue.map((item) => (
-              <div key={item.category}><span>{item.category}</span><div><i style={{ width: `${item.revenue / maxCategoryRevenue * 100}%` }} /></div><strong>{money(item.revenue)}</strong></div>
+              <div key={item.category} title={`${item.category}: ${money(item.revenue)}`}><span>{item.category}</span><div><i style={{ width: `${item.revenue / maxCategoryRevenue * 100}%` }} /></div><strong>{money(item.revenue)}</strong></div>
             ))}
           </div>
         </article>
@@ -1681,7 +1703,7 @@ function DashboardView({ dashboard, openDataQuality }: { dashboard: Dashboard; o
           <div className="graph-heading"><div><h2>Event mix</h2><p>Platform event volume by type</p></div><span>{dashboard.eventCount} events</span></div>
           <div className="event-chart">
             {dashboard.eventBreakdown.map((item) => (
-              <div key={item.eventType}><span>{item.eventType}</span><div><i style={{ width: `${item.count / maxEventCount * 100}%` }} /></div><strong>{item.count}</strong></div>
+              <div key={item.eventType} title={`${eventLabel(item.eventType)}: ${item.count}`}><span>{eventLabel(item.eventType)}</span><div><i style={{ width: `${item.count / maxEventCount * 100}%` }} /></div><strong>{item.count}</strong></div>
             ))}
             {dashboard.eventBreakdown.length === 0 && <p className="empty-state">No events have been ingested yet.</p>}
           </div>
@@ -2156,7 +2178,7 @@ function OrdersView({
             <div className="order-source-event">
               <h3>Source event</h3>
               {sourceTrace.source_events.map((event) => (
-                <code key={event.event_id}>{event.event_type} · {event.event_id}<small>{event.topic} · {event.event_time}</small></code>
+                <code key={event.event_id}>{eventLabel(event.event_type)} · {event.event_id}<small>{event.topic} · {event.event_time}</small></code>
               ))}
               {sourceTrace.source_events.length === 0 && <p>No source event was found for this order.</p>}
               <div className="source-timeline">
@@ -2327,7 +2349,7 @@ function CustomersView({
               <>
                 <div className="source-event">
                   <span>Source event</span>
-                  {trace.source_events.map((event) => <code key={event.event_id}>{event.event_type} · {event.event_id}<small>{event.topic} · {event.event_time}</small></code>)}
+                  {trace.source_events.map((event) => <code key={event.event_id}>{eventLabel(event.event_type)} · {event.event_id}<small>{event.topic} · {event.event_time}</small></code>)}
                   {trace.source_events.length === 0 && <p>No source event was found for this order.</p>}
                 </div>
                 <div className="timeline">
