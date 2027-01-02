@@ -130,6 +130,26 @@ The Compose setup mounts the source for live reload. If dependencies change,
 recreate the dependency volume with `docker compose down --volumes` before
 running `docker compose up --build`.
 
+## Render uploads
+
+When an image is uploaded in the admin console, the API stores it under
+`SHOPSMART_PRODUCT_IMAGE_DIR`. The Docker configuration uses
+`/app/data/product-images`.
+
+For a persistent image catalogue on Render:
+
+1. Use the API service Dockerfile (`apps/api/Dockerfile`) or set the API service
+   Docker command to build that Dockerfile.
+2. Add `SHOPSMART_DATA_DIR=/app/data` and
+   `SHOPSMART_PRODUCT_IMAGE_DIR=/app/data/product-images` to the API environment.
+3. Attach a Render persistent disk to the API service at `/app/data`.
+4. Redeploy after pushing changes.
+
+Without a persistent disk, uploaded images and SQLite catalogue updates can be
+lost whenever the Render service restarts or redeploys. Graphics committed to
+`apps/storefront/public/uploads` are included in deployments, while images
+uploaded through the admin console require the persistent disk above.
+
 ## Validate
 
 ```powershell
